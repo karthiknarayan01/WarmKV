@@ -14,7 +14,7 @@ def test_batching_does_not_change_the_output(model):
 
 
 def test_a_new_request_joins_while_others_are_running(model):
-    engine = Engine(model)
+    engine = Engine(model, EngineConfig(overlap_steps=False))
     engine.add_request([1, 2, 3], SamplingParams(max_tokens=10), "first")
     engine.step()
     engine.add_request([4, 5], SamplingParams(max_tokens=2), "second")
@@ -24,7 +24,7 @@ def test_a_new_request_joins_while_others_are_running(model):
 
 
 def test_a_finished_request_leaves_right_away(model):
-    engine = Engine(model)
+    engine = Engine(model, EngineConfig(overlap_steps=False))
     engine.add_request([1, 2, 3], SamplingParams(max_tokens=10), "long")
     engine.add_request([4, 5], SamplingParams(max_tokens=1), "short")
 

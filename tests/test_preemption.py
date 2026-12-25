@@ -31,4 +31,5 @@ def test_more_requests_start_when_blocks_are_not_reserved_up_front(model):
     engine = Engine(model, TIGHT)
     for prompt in random_prompts(3, shortest=8, longest=8):
         engine.add_request(prompt, PARAMS)
-    assert len(engine.step()) == 3
+    engine.step()
+    assert len(engine._scheduler.running) == 3
