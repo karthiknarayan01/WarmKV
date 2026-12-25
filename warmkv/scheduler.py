@@ -16,6 +16,11 @@ class ScheduledChunk:
     start: int
     count: int
 
+    @property
+    def reaches_the_end(self) -> bool:
+        """True if this chunk includes the last known token. Only then can we pick the next."""
+        return self.start + self.count == len(self.sequence.tokens)
+
 
 class Scheduler:
     def __init__(self, config: EngineConfig, allocator: BlockAllocator):
@@ -24,6 +29,8 @@ class Scheduler:
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.num_preemptions = 0
+        # These two only matter while a batch is being built.
+        self._budget = 0
         self._just_preempted = False
 
     @property
@@ -31,29 +38,18 @@ class Scheduler:
         return bool(self.waiting or self.running)
 
     def add(self, sequence: Sequence) -> None:
-        # A preempted request has to read its prompt and its reply again in one step.
-        longest = sequence.prompt_length + sequence.params.max_tokens
-        if longest > self._config.max_batch_tokens:
-            raise ValueError(f"A request can use at most {self._config.max_batch_tokens} tokens")
         if self._blocks_for_whole_life(sequence) > self._allocator.num_blocks:
             raise ValueError("The request needs more KV blocks than the engine has")
         self.waiting.append(sequence)
 
     def schedule(self) -> list[ScheduledChunk]:
         """Build the next batch. Running requests go first and new ones fill the rest."""
+        self._budget = self._config.max_batch_tokens
+        self._just_preempted = False
         batch = self._continue_running()
-        if self._just_preempted:
-            # Memory is tight. A new request would only push someone else out.
-            return batch
-
-        budget = self._config.max_batch_tokens - sum(chunk.count for chunk in batch)
-        while self.waiting and len(self.running) < self._config.max_running:
-            sequence = self.waiting[0]
-            if sequence.num_uncomputed > budget or not self._grow_blocks(sequence):
-                break
-            self.running.append(self.waiting.popleft())
-            batch.append(_all_remaining(sequence))
-            budget -= batch[-1].count
+        if not self._just_preempted:
+            # After a preemption memory is tight. A new request would push someone else out.
+            batch += self._admit_waiting()
         return batch
 
     def finish(self, sequence: Sequence) -> None:
@@ -62,18 +58,39 @@ class Scheduler:
 
     def _continue_running(self) -> list[ScheduledChunk]:
         """Give every running request its next step. Oldest requests get memory first."""
-        self._just_preempted = False
         batch = []
-        for sequence in list(self.running):
+        # Requests that are writing a reply need only one token each. Serve them before the
+        # ones still reading a long prompt so that nobody's reply stalls.
+        for sequence in sorted(self.running, key=lambda s: s.num_uncomputed > 1):
+            if self._budget == 0:
+                break
             while sequence in self.running and not self._grow_blocks(sequence):
                 self._preempt(self.running[-1])
             if sequence in self.running:
-                batch.append(_all_remaining(sequence))
+                batch.append(self._next_chunk(sequence))
+        # Someone can be preempted after we already gave them a chunk.
+        return [chunk for chunk in batch if chunk.sequence in self.running]
+
+    def _admit_waiting(self) -> list[ScheduledChunk]:
+        batch = []
+        while self.waiting and self._budget and len(self.running) < self._config.max_running:
+            sequence = self.waiting[0]
+            if not self._grow_blocks(sequence):
+                break
+            self.running.append(self.waiting.popleft())
+            batch.append(self._next_chunk(sequence))
         return batch
 
+    def _next_chunk(self, sequence: Sequence) -> ScheduledChunk:
+        """Take as many of the sequence's unread tokens as the budget allows."""
+        count = min(sequence.num_uncomputed, self._budget)
+        self._budget -= count
+        return ScheduledChunk(sequence, sequence.num_computed, count)
+
     def _grow_blocks(self, sequence: Sequence) -> bool:
-        """Make sure there is a block for every token. Returns False if memory is full."""
-        needed = blocks_needed(len(sequence.tokens), self._config.block_size)
+        """Make sure the next chunk has room. Returns False if memory is full."""
+        end = sequence.num_computed + min(sequence.num_uncomputed, self._budget)
+        needed = blocks_needed(end, self._config.block_size)
         new_blocks = self._allocator.allocate(max(0, needed - len(sequence.blocks)))
         if new_blocks is None:
             return False
@@ -100,7 +117,3 @@ class Scheduler:
     def _blocks_for_whole_life(self, sequence: Sequence) -> int:
         longest = sequence.prompt_length + sequence.params.max_tokens
         return blocks_needed(longest, self._config.block_size)
-
-
-def _all_remaining(sequence: Sequence) -> ScheduledChunk:
-    return ScheduledChunk(sequence, sequence.num_computed, sequence.num_uncomputed)
