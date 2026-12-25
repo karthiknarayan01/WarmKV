@@ -12,11 +12,14 @@ dependencies = [
     "mlx>=0.30; sys_platform == 'darwin'",
     "mlx[cpu]>=0.30; sys_platform == 'linux'",
     "numpy",
+    "huggingface_hub",
+    "transformers",
+    "jinja2",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
-parity = ["torch", "transformers"]
+parity = ["torch"]
 
 [tool.setuptools.packages.find]
 include = ["warmkv*"]
