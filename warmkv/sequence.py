@@ -4,6 +4,9 @@ from dataclasses import dataclass, field
 
 from warmkv.sampling import SamplingParams
 
+# Stands in for a token the GPU is still working on.
+PENDING = -1
+
 
 @dataclass(eq=False)
 class Sequence:
@@ -22,6 +25,11 @@ class Sequence:
     @property
     def num_generated(self) -> int:
         return len(self.tokens) - self.prompt_length
+
+    @property
+    def has_all_tokens(self) -> bool:
+        """True once every token it may generate exists or is on its way."""
+        return self.num_generated >= self.params.max_tokens
 
     @property
     def num_uncomputed(self) -> int:

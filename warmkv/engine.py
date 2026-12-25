@@ -7,10 +7,10 @@ from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
 from warmkv.model import Llama
-from warmkv.model_runner import ModelRunner
+from warmkv.model_runner import ModelRunner, ModelStep
 from warmkv.sampling import SamplingParams
 from warmkv.scheduler import Scheduler
-from warmkv.sequence import Sequence
+from warmkv.sequence import PENDING, Sequence
 
 
 @dataclass(frozen=True)
@@ -31,11 +31,12 @@ class Engine:
         dtype = model.norm.weight.dtype
         cache = PagedKVCache(model.config, self.config.num_blocks, self.config.block_size, dtype)
         self._runner = ModelRunner(model, cache)
+        self._in_flight: ModelStep | None = None
         self._ids = itertools.count()
 
     @property
     def has_work(self) -> bool:
-        return self._scheduler.has_work
+        return self._scheduler.has_work or self._in_flight is not None
 
     def generate(
         self, prompts: list[list[int]], params: SamplingParams | list[SamplingParams]
@@ -62,30 +63,58 @@ class Engine:
         return request_id
 
     def step(self) -> list[NewToken]:
-        """Run the model once and return the tokens it produced."""
+        """Move every running request forward and return the tokens that are ready.
+
+        With `overlap_steps` the tokens come from the step before. The work looks like this:
+
+            GPU:  | step 1       | step 2       | step 3
+            CPU:  | build step 2 | build step 3 | ...
+
+        A step is built without knowing the tokens of the one before it. That is fine since
+        the GPU can feed its own output into the next step.
+        """
+        previous, self._in_flight = self._in_flight, self._build_next_step()
+        if previous:
+            previous.wait()
+        if self._in_flight:
+            self._in_flight.start()
+        if not self.config.overlap_steps:
+            previous, self._in_flight = self._in_flight, None
+        return self._collect(previous) if previous else []
+
+    def _build_next_step(self) -> ModelStep | None:
         batch = self._scheduler.schedule()
         if not batch:
-            return []
-        tokens = self._runner.run(batch)
-
-        at_the_end = [chunk.sequence for chunk in batch if chunk.reaches_the_end]
+            return None
+        step = self._runner.build(batch, self._in_flight)
         for chunk in batch:
             chunk.sequence.num_computed += chunk.count
-        return [self._record(s, token) for s, token in zip(at_the_end, tokens, strict=True)]
+        for sequence in step.sequences:
+            sequence.tokens.append(PENDING)
+        return step
 
-    def _record(self, sequence: Sequence, token: int) -> NewToken:
-        sequence.tokens.append(token)
-        sequence.finish_reason = self._finish_reason(sequence)
-        if sequence.is_finished:
-            self._scheduler.finish(sequence)
-        return NewToken(sequence.request_id, token, sequence.finish_reason)
+    def _collect(self, step: ModelStep) -> list[NewToken]:
+        """Read the finished tokens and replace the placeholders with them."""
+        new_tokens = []
+        for sequence, index, token in step.results():
+            if sequence.is_finished:
+                # We found out too late that it was done and ran it once more. Ignore that.
+                continue
+            sequence.tokens[index] = token
+            sequence.finish_reason = self._finish_reason(sequence, index)
+            if sequence.is_finished:
+                del sequence.tokens[index + 1 :]
+                self._scheduler.finish(sequence)
+            new_tokens.append(NewToken(sequence.request_id, token, sequence.finish_reason))
+        return new_tokens
 
-    def _finish_reason(self, sequence: Sequence) -> str | None:
-        params, token = sequence.params, sequence.tokens[-1]
+    def _finish_reason(self, sequence: Sequence, index: int) -> str | None:
+        """Decide if the token at `index` ends the request."""
+        params, token = sequence.params, sequence.tokens[index]
         if token in params.stop_token_ids:
             return "stop"
         if token in self._stop_tokens and not params.ignore_eos:
             return "stop"
-        if sequence.num_generated >= params.max_tokens:
+        if index + 1 - sequence.prompt_length >= params.max_tokens:
             return "length"
         return None

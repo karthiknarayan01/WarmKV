@@ -53,7 +53,9 @@ class Scheduler:
         return batch
 
     def finish(self, sequence: Sequence) -> None:
-        self.running.remove(sequence)
+        # It can be in the waiting queue if it was preempted while its last token was pending.
+        queue = self.running if sequence in self.running else self.waiting
+        queue.remove(sequence)
         self._release_blocks(sequence)
 
     def _continue_running(self) -> list[ScheduledChunk]:
@@ -64,6 +66,8 @@ class Scheduler:
         for sequence in sorted(self.running, key=lambda s: s.num_uncomputed > 1):
             if self._budget == 0:
                 break
+            if sequence.has_all_tokens:
+                continue  # Its last token is still on the GPU. There is nothing left to run.
             while sequence in self.running and not self._grow_blocks(sequence):
                 self._preempt(self.running[-1])
             if sequence in self.running:

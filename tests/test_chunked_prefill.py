@@ -15,7 +15,7 @@ def test_chunk_size_does_not_change_the_output(model, max_batch_tokens):
 
 
 def test_a_long_prompt_does_not_stall_a_running_reply(model):
-    engine = Engine(model, EngineConfig(max_batch_tokens=8))
+    engine = Engine(model, EngineConfig(max_batch_tokens=8, overlap_steps=False))
     engine.add_request([1, 2, 3], SamplingParams(max_tokens=20), "talking")
     engine.step()
     engine.add_request([4] * 50, SamplingParams(max_tokens=1), "long prompt")
