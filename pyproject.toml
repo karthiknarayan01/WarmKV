@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "warmkv"
+version = "0.1.0"
+description = "An LLM inference engine for Apple Silicon"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "mlx>=0.30; sys_platform == 'darwin'",
+    "mlx[cpu]>=0.30; sys_platform == 'linux'",
+    "numpy",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+include = ["warmkv*"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
