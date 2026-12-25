@@ -16,6 +16,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+parity = ["torch", "transformers"]
 
 [tool.setuptools.packages.find]
 include = ["warmkv*"]
