@@ -9,7 +9,7 @@ from warmkv.kv.paged import PagedKVCache
 from warmkv.model import Llama
 from warmkv.model_runner import ModelRunner
 from warmkv.sampling import SamplingParams
-from warmkv.scheduler import ScheduledChunk, Scheduler
+from warmkv.scheduler import Scheduler
 from warmkv.sequence import Sequence
 
 
@@ -62,16 +62,18 @@ class Engine:
         return request_id
 
     def step(self) -> list[NewToken]:
-        """Run the model once. Every running request moves forward by one token."""
+        """Run the model once and return the tokens it produced."""
         batch = self._scheduler.schedule()
         if not batch:
             return []
-        tokens = self._runner.run(batch).tolist()
-        return [self._record(chunk, token) for chunk, token in zip(batch, tokens, strict=True)]
+        tokens = self._runner.run(batch)
 
-    def _record(self, chunk: ScheduledChunk, token: int) -> NewToken:
-        sequence = chunk.sequence
-        sequence.num_computed += chunk.count
+        at_the_end = [chunk.sequence for chunk in batch if chunk.reaches_the_end]
+        for chunk in batch:
+            chunk.sequence.num_computed += chunk.count
+        return [self._record(s, token) for s, token in zip(at_the_end, tokens, strict=True)]
+
+    def _record(self, sequence: Sequence, token: int) -> NewToken:
         sequence.tokens.append(token)
         sequence.finish_reason = self._finish_reason(sequence)
         if sequence.is_finished:
