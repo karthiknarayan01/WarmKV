@@ -1,0 +1,75 @@
+"""A KV cache that stores every sequence in small blocks of one shared pool.
+
+A block holds `block_size` tokens. A sequence keeps a list of its block numbers. Token
+number 20 with 16 tokens per block lives in slot 4 of the sequence's second block.
+The blocks of one sequence can be anywhere in the pool.
+"""
+
+from dataclasses import dataclass
+
+import mlx.core as mx
+import numpy as np
+
+from warmkv.model.attention import causal_attention
+from warmkv.model.config import ModelConfig
+
+
+@dataclass(frozen=True)
+class Span:
+    """A run of tokens from one sequence that the model is about to process."""
+
+    blocks: list[int]
+    start: int
+    count: int
+
+
+class PagedKVCache:
+    def __init__(self, config: ModelConfig, num_blocks: int, block_size: int, dtype: mx.Dtype):
+        self.block_size = block_size
+        # A slot is room for one token. Slots of one block sit next to each other.
+        shape = (config.num_kv_heads, num_blocks * block_size, config.head_dim)
+        self.keys = [mx.zeros(shape, dtype) for _ in range(config.num_layers)]
+        self.values = [mx.zeros(shape, dtype) for _ in range(config.num_layers)]
+        mx.eval(self.keys, self.values)
+
+    def for_step(self, spans: list[Span]) -> "PagedAttention":
+        """Prepare attention for one model pass over several sequences."""
+        return PagedAttention(self, spans)
+
+    def slots(self, blocks: list[int], start: int, end: int) -> np.ndarray:
+        """Where tokens `start` to `end` of a sequence live in the pool."""
+        tokens = np.arange(start, end)
+        return np.array(blocks)[tokens // self.block_size] * self.block_size + (
+            tokens % self.block_size
+        )
+
+
+class PagedAttention:
+    """Attention for one model pass where each sequence only sees its own tokens."""
+
+    def __init__(self, cache: PagedKVCache, spans: list[Span]):
+        self._cache = cache
+        self._spans = spans
+        # Work out all the locations once. Every layer uses the same ones.
+        self._write_slots = mx.array(
+            np.concatenate([cache.slots(s.blocks, s.start, s.start + s.count) for s in spans])
+        )
+        self._read_slots = [mx.array(cache.slots(s.blocks, 0, s.start + s.count)) for s in spans]
+
+    def attend(self, layer: int, q: mx.array, k: mx.array, v: mx.array) -> mx.array:
+        """Save the new keys and values. Then run attention one sequence at a time.
+
+        There is no padding. A short sequence never pays for a long one in the same batch.
+        """
+        keys, values = self._cache.keys, self._cache.values
+        keys[layer][:, self._write_slots] = k.transpose(1, 0, 2)
+        values[layer][:, self._write_slots] = v.transpose(1, 0, 2)
+
+        outputs, row = [], 0
+        for span, slots in zip(self._spans, self._read_slots, strict=True):
+            queries = q[row : row + span.count]
+            row += span.count
+            outputs.append(
+                causal_attention(queries, keys[layer][:, slots], values[layer][:, slots])
+            )
+        return mx.concatenate(outputs) if len(outputs) > 1 else outputs[0]
