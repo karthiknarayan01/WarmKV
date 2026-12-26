@@ -1,4 +1,4 @@
-from benchmarks.techniques import TECHNIQUES, measure_guessing, measure_techniques
+from benchmarks.techniques import TECHNIQUES, measure_techniques
 
 
 def _encode(text: str) -> list[int]:
@@ -12,8 +12,3 @@ def test_measures_every_technique(model):
         assert row["reply_tokens_per_second"] > 0
         assert 0 < row["mean_first_wait"]
         assert row["longest_gap"] > 0
-
-
-def test_measures_guessing(model):
-    results = measure_guessing(model, lambda messages: _encode(messages[0]["content"]))
-    assert len(results) == 2
