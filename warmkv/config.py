@@ -15,6 +15,7 @@ class EngineConfig:
     overlap_steps: prepare the next step while the GPU is still busy with the current one.
     max_guesses: how many tokens to guess ahead per reply. 0 turns guessing off. Guessing
         needs the real tokens of the last step. So it also turns `overlap_steps` off.
+    pause_approach: what to do with the KV cache of an agent that waits for a tool.
     """
 
     num_blocks: int = 1024
@@ -24,6 +25,7 @@ class EngineConfig:
     prefix_caching: bool = True
     overlap_steps: bool = True
     max_guesses: int = 0
+    pause_approach: str = "keep"
 
     def __post_init__(self):
         if self.max_guesses:

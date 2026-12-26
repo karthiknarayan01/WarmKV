@@ -15,6 +15,10 @@ class Sequence:
     # The prompt followed by everything generated so far.
     tokens: list[int]
     params: SamplingParams
+    # Requests of the same agent share a session id. The agent pauses after each request.
+    session_id: str | None = None
+    # The tool the agent waits for after this request. None if we don't know.
+    tool_name: str | None = None
     blocks: list[int] = field(default_factory=list)
     # One hash for each full block. Used to find blocks with the same content.
     block_hashes: list[bytes] = field(default_factory=list)
