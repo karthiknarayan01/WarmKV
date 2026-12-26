@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
@@ -24,19 +25,24 @@ from warmkv.tokenizer import Tokenizer
 
 
 def compare_servers(
-    model: str, settings: TraceSettings, kv_gigabytes: float, results_folder: Path
+    model: str,
+    settings: TraceSettings,
+    kv_gigabytes: float,
+    results_folder: Path,
+    approaches: Iterable[str] = APPROACHES,
 ) -> dict[str, dict]:
     """Run the trace on every server. Returns one summary per server.
 
     One server that fails does not stop the others. Its entry then holds the error.
     """
+    results_folder.mkdir(parents=True, exist_ok=True)
     trace = build_trace(settings, Tokenizer(model).encode)
     config = ModelConfig.from_hf(json.loads((find_checkpoint(model) / "config.json").read_text()))
     plan = MemoryPlan(kv_gigabytes, longest_request=settings.longest_history + 16)
 
     summaries = {}
     with temporary_ssd_folder() as ssd_folder:
-        servers = [warmkv_server(name, model, config, plan) for name in APPROACHES]
+        servers = [warmkv_server(name, model, config, plan) for name in approaches]
         servers += vllm_servers(model, config, plan, Path(ssd_folder))
         for server in servers:
             print(f"  {server.name} ...", flush=True)
