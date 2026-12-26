@@ -15,10 +15,12 @@ dependencies = [
     "huggingface_hub",
     "transformers",
     "jinja2",
+    "fastapi",
+    "uvicorn",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "httpx"]
 parity = ["torch"]
 
 [tool.setuptools.packages.find]

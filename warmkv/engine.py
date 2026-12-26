@@ -62,6 +62,13 @@ class Engine:
         self._scheduler.add(Sequence(request_id, list(prompt), params))
         return request_id
 
+    def abort(self, request_id: str) -> None:
+        """Stop a request and free its memory. Does nothing if it already finished."""
+        sequence = self._scheduler.find(request_id)
+        if sequence:
+            sequence.finish_reason = "aborted"
+            self._scheduler.finish(sequence)
+
     def step(self) -> list[NewToken]:
         """Move every running request forward and return the tokens that are ready.
 
