@@ -17,10 +17,11 @@ dependencies = [
     "jinja2",
     "fastapi",
     "uvicorn",
+    "httpx",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "ruff", "httpx"]
+dev = ["pytest", "ruff"]
 parity = ["torch"]
 
 [tool.setuptools.packages.find]
