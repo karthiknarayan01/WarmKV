@@ -6,6 +6,7 @@ from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.snapshot import KVSnapshot
+from warmkv.pause.costs import PauseCosts
 from warmkv.pause.session import PausedSession
 
 
@@ -16,14 +17,24 @@ class PauseApproach(ABC):
     its blocks. `make_room` is called once a running request needs them.
     """
 
-    def __init__(self, config: EngineConfig, cache: PagedKVCache, allocator: BlockAllocator):
+    def __init__(
+        self,
+        config: EngineConfig,
+        cache: PagedKVCache,
+        allocator: BlockAllocator,
+        costs: PauseCosts,
+    ):
         self._config = config
         self._cache = cache
         self._allocator = allocator
+        self._costs = costs
 
     def make_room(self, sessions: list[PausedSession], num_blocks: int) -> None:
-        """Try to make `num_blocks` blocks available. The oldest pause goes first."""
-        for session in sorted(sessions, key=lambda s: s.paused_at):
+        """Try to make `num_blocks` blocks available.
+
+        The oldest pause goes first. Agents that are back and only wait for their turn go last.
+        """
+        for session in sorted(sessions, key=lambda s: (s.is_back, s.paused_at)):
             if self._allocator.num_available >= num_blocks:
                 return
             self.move_out(session)

@@ -1,11 +1,14 @@
 """Approach 3: squeeze the KV cache into fewer bits and keep it in memory."""
 
+import time
+
 import mlx.core as mx
 
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.snapshot import KVSnapshot
 from warmkv.pause.approach import PauseApproach
+from warmkv.pause.costs import PauseCosts
 from warmkv.pause.session import KVStash, PausedSession
 
 
@@ -30,7 +33,7 @@ class CompressInMemory(PauseApproach):
             self.drop(session)
             return
         self._cache.copy_in(packed.as_snapshot, blocks, start=0)
-        session.stash = CompressedStash(packed, blocks, self._cache, self._allocator)
+        session.stash = CompressedStash(packed, blocks, self._cache, self._allocator, self._costs)
 
 
 class CompressedStash(KVStash):
@@ -42,8 +45,10 @@ class CompressedStash(KVStash):
         blocks: list[int],
         cache: PagedKVCache,
         allocator: BlockAllocator,
+        costs: PauseCosts,
     ):
         self.blocks = blocks
+        self._costs = costs
         self._num_slots = packed.num_slots
         self._num_tokens = packed.num_tokens
         self._bits = packed.bits
@@ -51,8 +56,12 @@ class CompressedStash(KVStash):
         self._allocator = allocator
 
     def load(self) -> KVSnapshot:
+        started = time.perf_counter()
         raw = self._cache.copy_out(self.blocks, 0, self._num_slots)
-        return PackedKV(raw, self._num_tokens, self._bits).unpack()
+        snapshot = PackedKV(raw, self._num_tokens, self._bits).unpack()
+        mx.eval(snapshot.keys, snapshot.values)
+        self._costs.record_unpack(snapshot.num_bytes, time.perf_counter() - started)
+        return snapshot
 
     def discard(self) -> None:
         self._allocator.release(self.blocks)

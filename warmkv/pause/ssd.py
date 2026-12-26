@@ -1,6 +1,7 @@
 """Approach 4: save the KV cache to the SSD."""
 
 import tempfile
+import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -10,6 +11,7 @@ from warmkv.kv.disk import RawKV, read_file, write_file
 from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.snapshot import KVSnapshot
 from warmkv.pause.approach import PauseApproach
+from warmkv.pause.costs import PauseCosts
 from warmkv.pause.session import KVStash, PausedSession
 
 # Data waits in memory until it is written. This keeps a slow disk from filling the memory.
@@ -23,8 +25,14 @@ class SaveToSsd(PauseApproach):
     would free nothing. So the SSD is the next place to go.
     """
 
-    def __init__(self, config: EngineConfig, cache: PagedKVCache, allocator: BlockAllocator):
-        super().__init__(config, cache, allocator)
+    def __init__(
+        self,
+        config: EngineConfig,
+        cache: PagedKVCache,
+        allocator: BlockAllocator,
+        costs: PauseCosts,
+    ):
+        super().__init__(config, cache, allocator, costs)
         # The folder deletes itself when the engine goes away.
         self._folder = tempfile.TemporaryDirectory(prefix="warmkv-", dir=config.ssd_folder)
         # One thread keeps reads and writes in order. A read can never overtake its write.
@@ -45,7 +53,7 @@ class SaveToSsd(PauseApproach):
         self._delete_oldest_until_it_fits(raw.num_bytes)
         self._num_files += 1
         path = Path(self._folder.name) / f"{self._num_files}.kv"
-        stash = SsdStash(raw, path, self._disk_thread)
+        stash = SsdStash(raw, path, self._disk_thread, self._costs)
         self._stashes.append(stash)
         return stash
 
@@ -67,7 +75,7 @@ class SaveToSsd(PauseApproach):
 class SsdStash(KVStash):
     """Keys and values in one file."""
 
-    def __init__(self, raw: RawKV, path: Path, disk_thread: ThreadPoolExecutor):
+    def __init__(self, raw: RawKV, path: Path, disk_thread: ThreadPoolExecutor, costs: PauseCosts):
         self.num_bytes = raw.num_bytes
         self.is_lost = False
         self._path = path
@@ -75,7 +83,8 @@ class SsdStash(KVStash):
         self._num_arrays = len(raw.arrays)
         self._dtype = raw.dtype
         self._disk_thread = disk_thread
-        self._write: Future = disk_thread.submit(write_file, path, raw)
+        self._costs = costs
+        self._write: Future = disk_thread.submit(self._write_file, raw)
         self._read: Future | None = None
         self._loaded: KVSnapshot | None = None
 
@@ -88,9 +97,7 @@ class SsdStash(KVStash):
 
     def start_loading(self) -> None:
         if self._read is None and not self.is_lost:
-            self._read = self._disk_thread.submit(
-                read_file, self._path, self._shape, self._num_arrays, self._dtype
-            )
+            self._read = self._disk_thread.submit(self._read_file)
 
     def is_ready(self) -> bool:
         return self.is_lost or (self._read is not None and self._read.done())
@@ -108,3 +115,16 @@ class SsdStash(KVStash):
         self.is_lost = True
         self._read = self._loaded = None
         self._disk_thread.submit(self._path.unlink, missing_ok=True)
+
+    # These two run in the disk thread.
+
+    def _write_file(self, raw: RawKV) -> None:
+        started = time.perf_counter()
+        write_file(self._path, raw)
+        self._costs.record_save(self.num_bytes, time.perf_counter() - started)
+
+    def _read_file(self) -> RawKV:
+        started = time.perf_counter()
+        raw = read_file(self._path, self._shape, self._num_arrays, self._dtype)
+        self._costs.record_load(self.num_bytes, time.perf_counter() - started)
+        return raw
