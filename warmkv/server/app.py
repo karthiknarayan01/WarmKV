@@ -23,6 +23,10 @@ class GenerationRequest(BaseModel):
     top_p: float = 1.0
     stream: bool = False
     ignore_eos: bool = False
+    # Agents send the same id with every request. See `Engine.add_request`.
+    session_id: str | None = None
+    # The tool the agent will call next. If it is missing we look for it in the reply.
+    tool_name: str | None = None
 
     def sampling_params(self) -> SamplingParams:
         return SamplingParams(
@@ -56,6 +60,10 @@ def create_app(engine: Engine, tokenizer: Tokenizer, model_name: str) -> FastAPI
     async def health():
         return {"status": "ok"}
 
+    @app.get("/stats")
+    async def stats():
+        return runner.stats()
+
     @app.get("/v1/models")
     async def models():
         return {"object": "list", "data": [{"id": model_name, "object": "model"}]}
@@ -74,8 +82,7 @@ def create_app(engine: Engine, tokenizer: Tokenizer, model_name: str) -> FastAPI
 
     async def respond(request: GenerationRequest, prompt: list[int], reply_format: "TextFormat"):
         try:
-            params = request.sampling_params()
-            pieces = _generate_text(runner, tokenizer, reply_format.id, prompt, params)
+            pieces = _generate_text(runner, tokenizer, reply_format.id, prompt, request)
             # Wait for the first piece here. A bad request can still get a proper error code.
             first = await anext(pieces)
         except ValueError as error:
@@ -129,11 +136,18 @@ class ChatFormat(TextFormat):
 
 
 async def _generate_text(
-    runner: AsyncEngine, tokenizer: Tokenizer, request_id: str, prompt, params
+    runner: AsyncEngine,
+    tokenizer: Tokenizer,
+    request_id: str,
+    prompt: list[int],
+    request: GenerationRequest,
 ) -> AsyncIterator[tuple[str, str | None]]:
     """Yield (text, finish_reason) for each token."""
     decoder = StreamingDecoder(tokenizer)
-    async for new in runner.generate(request_id, prompt, params):
+    params = request.sampling_params()
+    async for new in runner.generate(
+        request_id, prompt, params, request.session_id, request.tool_name
+    ):
         yield decoder.add(new.token), new.finish_reason
 
 

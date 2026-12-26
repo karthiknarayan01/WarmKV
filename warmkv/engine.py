@@ -2,6 +2,7 @@
 
 import itertools
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from warmkv.config import EngineConfig
@@ -28,7 +29,13 @@ class NewToken:
 
 
 class Engine:
-    def __init__(self, model: Llama, config: EngineConfig | None = None):
+    def __init__(
+        self,
+        model: Llama,
+        config: EngineConfig | None = None,
+        find_tool: Callable[[list[int]], str | None] | None = None,
+    ):
+        """`find_tool` gets the tokens of a reply and returns the tool the agent will call."""
         self.config = config or EngineConfig()
         self._stop_tokens = set(model.config.eos_token_ids)
         self._allocator = _create_allocator(self.config)
@@ -39,6 +46,7 @@ class Engine:
         self._sessions = PausedSessions(approach, cache, self._allocator, self._costs)
         self._scheduler = Scheduler(self.config, self._allocator, self._sessions)
         self._runner = ModelRunner(model, cache)
+        self._find_tool = find_tool
         self._in_flight: ModelStep | None = None
         self.num_accepted_guesses = 0
         self._ids = itertools.count()
@@ -110,6 +118,16 @@ class Engine:
             previous, self._in_flight = self._in_flight, None
         return self._collect(previous) if previous else []
 
+    def stats(self) -> dict[str, int]:
+        """Counters that show how well the KV cache is used."""
+        return {
+            "reused_tokens": self._scheduler.num_reused_tokens,
+            "preemptions": self._scheduler.num_preemptions,
+            "accepted_guesses": self.num_accepted_guesses,
+            "paused_sessions": len(self._sessions),
+            "available_blocks": self._allocator.num_available,
+        }
+
     def _build_next_step(self) -> ModelStep | None:
         batch = self._scheduler.schedule()
         if not batch:
@@ -166,6 +184,8 @@ class Engine:
         sequence.num_computed = min(sequence.num_computed, num_tokens)
         self._remember_full_blocks(sequence)
         if sequence.session_id:
+            if sequence.tool_name is None and self._find_tool:
+                sequence.tool_name = self._find_tool(sequence.tokens[sequence.prompt_length :])
             self._sessions.pause(sequence)
         self._scheduler.finish(sequence)
 

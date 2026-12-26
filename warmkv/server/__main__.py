@@ -8,6 +8,7 @@ import uvicorn
 from warmkv.config import EngineConfig
 from warmkv.engine import Engine
 from warmkv.model.loader import load_model
+from warmkv.pause.tool_names import find_tool_name
 from warmkv.server.app import create_app
 from warmkv.tokenizer import Tokenizer
 
@@ -16,8 +17,9 @@ def main() -> None:
     args = _parse_args()
     config = EngineConfig(**{f.name: getattr(args, f.name) for f in fields(EngineConfig)})
     model = load_model(args.model, quantize_bits=args.quantize_bits)
-    engine = Engine(model, config)
-    app = create_app(engine, Tokenizer(args.model), args.model)
+    tokenizer = Tokenizer(args.model)
+    engine = Engine(model, config, find_tool=lambda reply: find_tool_name(tokenizer.decode(reply)))
+    app = create_app(engine, tokenizer, args.model)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
