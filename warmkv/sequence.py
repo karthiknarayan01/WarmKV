@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 
+from warmkv.kv.prefix_cache import hash_blocks
 from warmkv.sampling import SamplingParams
 
 # Stands in for a token the GPU is still working on.
@@ -15,12 +16,22 @@ class Sequence:
     tokens: list[int]
     params: SamplingParams
     blocks: list[int] = field(default_factory=list)
+    # One hash for each full block. Used to find blocks with the same content.
+    block_hashes: list[bytes] = field(default_factory=list)
     # How many tokens already have their keys and values in the cache.
     num_computed: int = 0
     finish_reason: str | None = None
 
     def __post_init__(self):
         self.prompt_length = len(self.tokens)
+
+    def hash_full_blocks(self, block_size: int) -> int:
+        """Update `block_hashes`. Returns how many full blocks are already computed."""
+        num_known = len(self.tokens) - (self.tokens[-1] == PENDING)
+        if num_known // block_size > len(self.block_hashes):
+            tokens = self.tokens[:num_known]
+            self.block_hashes = hash_blocks(tokens, block_size, self.block_hashes)
+        return min(num_known, self.num_computed) // block_size
 
     @property
     def num_generated(self) -> int:
