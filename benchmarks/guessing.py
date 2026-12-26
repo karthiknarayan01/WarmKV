@@ -40,13 +40,15 @@ def measure_guessing(
         # A laptop gets slower as it heats up. A new order each time spreads that evenly.
         for count, way in random.sample(list(runs), len(runs)):
             runs[count, way].append(_measure_once(model, encode_chat, count, way))
-    return {f"{count} at once, {way}": _summarize(speeds) for (count, way), speeds in runs.items()}
+    return {
+        f"{count} at once, {way}": summarize_speeds(speeds) for (count, way), speeds in runs.items()
+    }
 
 
 def _measure_once(model: Llama, encode_chat, num_replies: int, way: str) -> float:
     """Return how many reply tokens per second come out of all replies together."""
     params = SamplingParams(max_tokens=300)
-    requests = [(encode_chat(_ask_for_an_edit(thing)), params) for thing in THINGS[:num_replies]]
+    requests = [(encode_chat(ask_for_an_edit(thing)), params) for thing in THINGS[:num_replies]]
     config = EngineConfig(num_blocks=512, **WAYS_TO_GUESS[way])
     speed = measure_engine(model, requests, config)["reply_tokens_per_second"]
     # Give the KV pool back before the next engine creates its own.
@@ -54,7 +56,7 @@ def _measure_once(model: Llama, encode_chat, num_replies: int, way: str) -> floa
     return speed
 
 
-def _ask_for_an_edit(thing: str) -> list[dict]:
+def ask_for_an_edit(thing: str) -> list[dict]:
     code = "\n".join(
         f"def {action}_{thing}(path):\n"
         f"    with open(path) as file:\n"
@@ -65,5 +67,5 @@ def _ask_for_an_edit(thing: str) -> list[dict]:
     return [{"role": "user", "content": question}]
 
 
-def _summarize(speeds: list[float]) -> dict[str, float]:
+def summarize_speeds(speeds: list[float]) -> dict[str, float]:
     return {"middle": median(speeds), "lowest": min(speeds), "highest": max(speeds)}

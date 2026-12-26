@@ -21,7 +21,7 @@ def test_one_command_writes_a_full_report(tmp_path, monkeypatch):
     monkeypatch.setattr("benchmarks.agent_trace.TOOL_SECONDS", {"search": 0.05})
     save_checkpoint(Llama(tiny_config(vocab_size=256)), tmp_path / "model")
     arguments = ["--model", str(tmp_path / "model"), "--results", str(tmp_path / "out")]
-    monkeypatch.setattr(sys, "argv", ["run_all", *arguments, "--kv-gb", "0.0004", "--quick"])
+    monkeypatch.setattr(sys, "argv", ["run_all", *arguments, "--kv-gb", "0.01", "--quick"])
     run_all.main()
 
     results = json.loads((tmp_path / "out" / "results.json").read_text())
