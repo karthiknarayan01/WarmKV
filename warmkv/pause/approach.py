@@ -5,6 +5,7 @@ from abc import ABC, abstractmethod
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
+from warmkv.kv.snapshot import KVSnapshot
 from warmkv.pause.session import PausedSession
 
 
@@ -30,6 +31,34 @@ class PauseApproach(ABC):
     @abstractmethod
     def move_out(self, session: PausedSession) -> None:
         """Free as many of the session's blocks as this approach can."""
+
+    def drop(self, session: PausedSession) -> None:
+        """Give up everything this session has. The model will read its history again."""
+        self._allocator.release(session.blocks)
+        if session.stash:
+            session.stash.discard()
+        session.blocks, session.tokens, session.stash = [], [], None
+
+    def take_private_blocks(self, session: PausedSession) -> KVSnapshot | None:
+        """Copy out the part that only this session uses and free its blocks.
+
+        Agents often share a system prompt. Moving a shared block frees nothing because the
+        others still need it. So shared blocks stay where they are.
+        """
+        num_shared = 0
+        while num_shared < len(session.blocks) and self._allocator.is_shared(
+            session.blocks[num_shared]
+        ):
+            num_shared += 1
+        if num_shared == len(session.blocks):
+            return None
+
+        start = num_shared * self._cache.block_size
+        snapshot = self._cache.copy_out(session.blocks, start, len(session.tokens))
+        self._allocator.release(session.blocks[num_shared:])
+        session.blocks = session.blocks[:num_shared]
+        session.first_stashed_token = start
+        return snapshot
 
     def on_pause(self, session: PausedSession) -> None:  # noqa: B027
         """Called once when an agent pauses."""

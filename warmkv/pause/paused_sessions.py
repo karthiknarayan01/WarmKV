@@ -74,6 +74,8 @@ class PausedSessions:
         session = self._sessions.pop(session_id, None)
         if session:
             self._allocator.release(session.blocks)
+            if session.stash:
+                session.stash.discard()
 
     def _count_usable_tokens(self, session: PausedSession, sequence: Sequence) -> int:
         """How many tokens from the start are the same in both.
@@ -94,20 +96,32 @@ class PausedSessions:
     def _restore(
         self, session: PausedSession, sequence: Sequence, usable: int, num_tokens: int
     ) -> bool:
-        """Hand the session's blocks to the sequence plus room for `num_tokens` in total."""
-        blocks = session.blocks[: blocks_needed(usable, self._cache.block_size)]
+        """Build the sequence's block list. Fills in the stashed part if there is one."""
+        blocks, num_ready = self._blocks_in_pool(session, sequence, usable)
         num_missing = blocks_needed(num_tokens, self._cache.block_size) - len(blocks)
-        new_blocks = self._allocate(num_missing, blocks[-1], session)
+        new_blocks = self._allocate(num_missing, session)
         if new_blocks is None:
             return False
 
         self._allocator.share(blocks)
         self._allocator.release(sequence.blocks)
         sequence.blocks = blocks + new_blocks
+        if num_ready < usable:
+            first = session.first_stashed_token
+            missing = session.stash.load().between(num_ready - first, usable - first)
+            self._cache.copy_in(missing, sequence.blocks, start=num_ready)
         sequence.num_computed = usable
         return True
 
-    def _allocate(self, count: int, after: int, session: PausedSession):
+    def _blocks_in_pool(self, session, sequence, usable: int) -> tuple[list[int], int]:
+        """Return blocks we can use as they are and how many tokens they cover."""
+        if session.stash is None:
+            return session.blocks[: blocks_needed(usable, self._cache.block_size)], usable
+        if sequence.num_computed >= session.first_stashed_token:
+            return sequence.blocks, sequence.num_computed
+        return session.blocks, session.first_stashed_token
+
+    def _allocate(self, count: int, session: PausedSession):
         blocks = self._allocator.allocate(max(0, count))
         if blocks is None:
             self.make_room(count, keep=session)
