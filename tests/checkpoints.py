@@ -12,11 +12,14 @@ from warmkv.model import Llama, ModelConfig
 CHAT_TEMPLATE = "{% for m in messages %}[{{ m.role }}]{{ m.content }}{% endfor %}[assistant]"
 
 
-def save_checkpoint(model: Llama, folder: Path) -> None:
+def save_checkpoint(model: Llama, folder: Path, quantization: dict | None = None) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     weights = {f"model.{name}": value for name, value in tree_flatten(model.parameters())}
     mx.save_safetensors(str(folder / "model.safetensors"), weights)
-    (folder / "config.json").write_text(json.dumps(_hf_config(model.config)))
+    config = _hf_config(model.config)
+    if quantization:
+        config["quantization"] = quantization
+    (folder / "config.json").write_text(json.dumps(config))
     _save_byte_tokenizer(folder)
 
 

@@ -15,7 +15,8 @@ from warmkv.tokenizer import Tokenizer
 def main() -> None:
     args = _parse_args()
     config = EngineConfig(**{f.name: getattr(args, f.name) for f in fields(EngineConfig)})
-    engine = Engine(load_model(args.model), config)
+    model = load_model(args.model, quantize_bits=args.quantize_bits)
+    engine = Engine(model, config)
     app = create_app(engine, Tokenizer(args.model), args.model)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
@@ -23,6 +24,7 @@ def main() -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Serve a Llama model over HTTP.")
     parser.add_argument("--model", required=True, help="Hugging Face name or local folder")
+    parser.add_argument("--quantize-bits", type=int, choices=[4, 8], help="Shrink the weights")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     _add_engine_options(parser)
