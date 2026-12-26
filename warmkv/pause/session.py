@@ -9,9 +9,16 @@ from warmkv.kv.snapshot import KVSnapshot
 class KVStash(ABC):
     """Keys and values that were moved out of their normal blocks."""
 
+    def start_loading(self) -> None:  # noqa: B027
+        """Begin to bring the data back. Does nothing if it is already here."""
+
+    def is_ready(self) -> bool:
+        """True once `load` can return without waiting."""
+        return True
+
     @abstractmethod
-    def load(self) -> KVSnapshot:
-        """Return the data in its normal form."""
+    def load(self) -> KVSnapshot | None:
+        """Return the data in its normal form. Returns None if it was lost."""
 
     @abstractmethod
     def discard(self) -> None:

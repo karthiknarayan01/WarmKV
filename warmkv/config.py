@@ -17,6 +17,8 @@ class EngineConfig:
         needs the real tokens of the last step. So it also turns `overlap_steps` off.
     pause_approach: what to do with the KV cache of an agent that waits for a tool.
     compress_bits: how many bits the "compress" approach keeps per number. 4 or 8.
+    ssd_folder: where the "ssd" approach saves files. The system's temp folder if not set.
+    ssd_limit_gb: the most disk space the "ssd" approach may use.
     """
 
     num_blocks: int = 1024
@@ -28,6 +30,8 @@ class EngineConfig:
     max_guesses: int = 0
     pause_approach: str = "keep"
     compress_bits: int = 4
+    ssd_folder: str | None = None
+    ssd_limit_gb: float = 4.0
 
     def __post_init__(self):
         if self.max_guesses:

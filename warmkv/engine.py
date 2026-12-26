@@ -1,6 +1,7 @@
 """The inference engine. It runs many requests at once, one step at a time."""
 
 import itertools
+import time
 from dataclasses import dataclass
 
 from warmkv.config import EngineConfig
@@ -107,6 +108,9 @@ class Engine:
     def _build_next_step(self) -> ModelStep | None:
         batch = self._scheduler.schedule()
         if not batch:
+            if self._scheduler.is_loading:
+                # We can only wait for the disk. Rest a moment instead of asking nonstop.
+                time.sleep(0.0005)
             return None
         step = self._runner.build(batch, self._in_flight)
         for chunk in batch:

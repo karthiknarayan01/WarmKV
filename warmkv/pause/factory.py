@@ -7,11 +7,13 @@ from warmkv.pause.approach import PauseApproach
 from warmkv.pause.compress import CompressInMemory
 from warmkv.pause.drop import Drop
 from warmkv.pause.keep import KeepInMemory
+from warmkv.pause.ssd import SaveToSsd
 
 APPROACHES: dict[str, type[PauseApproach]] = {
     "keep": KeepInMemory,
     "drop": Drop,
     "compress": CompressInMemory,
+    "ssd": SaveToSsd,
 }
 
 
