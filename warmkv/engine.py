@@ -9,6 +9,7 @@ from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.prefix_cache import PrefixCachingAllocator
+from warmkv.kv.snapshot import KVSnapshot
 from warmkv.model import Llama
 from warmkv.model_runner import ModelRunner, ModelStep
 from warmkv.pause.costs import PauseCosts
@@ -117,6 +118,17 @@ class Engine:
         if not self.config.overlap_steps:
             previous, self._in_flight = self._in_flight, None
         return self._collect(previous) if previous else []
+
+    def take_session(self, session_id: str) -> KVSnapshot:
+        """Remove a paused agent and return its keys and values."""
+        return self._sessions.take(session_id)
+
+    def add_session(self, session_id: str, tokens: list[int], snapshot: KVSnapshot) -> None:
+        """Add an agent whose keys and values were computed somewhere else."""
+        self._sessions.add(session_id, tokens, snapshot)
+
+    def forget_session(self, session_id: str) -> None:
+        self._sessions.forget(session_id)
 
     def stats(self) -> dict[str, int]:
         """Counters that show how well the KV cache is used."""

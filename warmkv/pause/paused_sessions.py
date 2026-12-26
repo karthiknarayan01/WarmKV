@@ -5,9 +5,10 @@ import time
 
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.kv.paged import PagedKVCache
+from warmkv.kv.snapshot import KVSnapshot
 from warmkv.pause.approach import PauseApproach
 from warmkv.pause.costs import PauseCosts
-from warmkv.pause.session import PausedSession
+from warmkv.pause.session import InMemoryStash, PausedSession
 from warmkv.sequence import Sequence
 
 
@@ -49,6 +50,19 @@ class PausedSessions:
         sequence.blocks = []
         self._sessions[session.session_id] = session
         self._approach.on_pause(session)
+
+    def take(self, session_id: str) -> KVSnapshot:
+        """Remove a session whose blocks are all in the pool and return a copy of them."""
+        session = self._sessions[session_id]
+        snapshot = self._cache.copy_out(session.blocks, 0, len(session.tokens))
+        self.forget(session_id)
+        return snapshot
+
+    def add(self, session_id: str, tokens: list[int], snapshot: KVSnapshot) -> None:
+        """Add a session that starts outside the pool."""
+        self._sessions[session_id] = PausedSession(
+            session_id, tokens, [], time.monotonic(), stash=InMemoryStash(snapshot)
+        )
 
     def note_return(self, session_id: str) -> None:
         """Called when the agent's next request arrives. Its tool is done now."""

@@ -25,6 +25,19 @@ class KVStash(ABC):
         """Free the space it uses."""
 
 
+class InMemoryStash(KVStash):
+    """Keys and values that sit in normal memory outside the pool."""
+
+    def __init__(self, snapshot: KVSnapshot):
+        self._snapshot = snapshot
+
+    def load(self) -> KVSnapshot | None:
+        return self._snapshot
+
+    def discard(self) -> None:
+        self._snapshot = None
+
+
 @dataclass(eq=False)
 class PausedSession:
     """
