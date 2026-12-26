@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import httpx
@@ -61,21 +61,8 @@ def vllm_servers(
     model: str, config: ModelConfig, plan: MemoryPlan, ssd_folder: Path
 ) -> list[ServerSpec]:
     """vLLM with its defaults and vLLM with SSD offloading. Empty if it is not installed."""
-    program = find_vllm()
-    if program is None:
+    if find_vllm() is None:
         return []
-
-    def build(name: str, kv_gigabytes: float, *more: str) -> ServerSpec:
-        flags = {
-            "--port": PORT,
-            "--served-model-name": model,
-            "--max-model-len": plan.longest_request,
-            "--max-num-batched-tokens": plan.max_batch_tokens,
-            "--max-num-seqs": plan.max_running,
-            "--block-size": BLOCK_SIZE,
-            "--kv-cache-memory-bytes": int(kv_gigabytes * 1e9),
-        }
-        return ServerSpec(name, [program, "serve", model, *_as_arguments(flags), *more])
 
     # SSD offloading needs a waiting area in memory. vLLM wants it to hold at least one full
     # request. We take it out of the same budget so that nobody gets extra memory.
@@ -87,10 +74,24 @@ def vllm_servers(
         "--kv-transfer-config",
         json.dumps({"kv_connector_extra_config": {"secondary_tiers": tiers}}),
     ]
+    smaller_plan = replace(plan, kv_gigabytes=plan.kv_gigabytes - pool_gigabytes)
     return [
-        build("vLLM", plan.kv_gigabytes),
-        build("vLLM with SSD", plan.kv_gigabytes - pool_gigabytes, *offload_flags),
+        vllm_server("vLLM", model, plan),
+        vllm_server("vLLM with SSD", model, smaller_plan, *offload_flags),
     ]
+
+
+def vllm_server(name: str, model: str, plan: MemoryPlan, *more_flags: str) -> ServerSpec:
+    flags = {
+        "--port": PORT,
+        "--served-model-name": model,
+        "--max-model-len": plan.longest_request,
+        "--max-num-batched-tokens": plan.max_batch_tokens,
+        "--max-num-seqs": plan.max_running,
+        "--block-size": BLOCK_SIZE,
+        "--kv-cache-memory-bytes": int(plan.kv_gigabytes * 1e9),
+    }
+    return ServerSpec(name, [find_vllm(), "serve", model, *_as_arguments(flags), *more_flags])
 
 
 def find_vllm() -> str | None:

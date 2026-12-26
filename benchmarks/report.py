@@ -18,6 +18,8 @@ def write_report(results: dict, path: Path) -> None:
         lines += ["", "## Agents that pause for tools", "", *_server_table(results["agents"])]
     if "rush" in results:
         lines += ["", "## Many requests at once", "", *_server_table(results["rush"])]
+    if "formats" in results:
+        lines += ["", "## Same model saved in bfloat16", "", *_server_table(results["formats"])]
     if "techniques" in results:
         techniques = results["techniques"]
         lines += ["", "## What each technique adds", "", *_speed_table(techniques["speed"])]
