@@ -1,0 +1,47 @@
+import json
+import sys
+
+import pytest
+from checkpoints import save_checkpoint
+from conftest import tiny_config
+
+from benchmarks import run_all, servers
+from benchmarks.agent_trace import TraceSettings
+from benchmarks.report import write_report
+from warmkv.model import Llama
+
+TINY = TraceSettings(3, 2, 40, (50, 90), (5, 20), (2, 6))
+
+
+def test_one_command_writes_a_full_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(servers, "find_vllm", lambda: None)
+    monkeypatch.setattr(run_all, "find_vllm", lambda: None)
+    monkeypatch.setattr(run_all, "QUICK_AGENTS", TINY)
+    monkeypatch.setattr(run_all, "QUICK_RUSH", TINY)
+    monkeypatch.setattr("benchmarks.agent_trace.TOOL_SECONDS", {"search": 0.05})
+    save_checkpoint(Llama(tiny_config(vocab_size=256)), tmp_path / "model")
+    arguments = ["--model", str(tmp_path / "model"), "--results", str(tmp_path / "out")]
+    monkeypatch.setattr(sys, "argv", ["run_all", *arguments, "--kv-gb", "0.0004", "--quick"])
+    run_all.main()
+
+    results = json.loads((tmp_path / "out" / "results.json").read_text())
+    assert "error" not in str(results), results
+    report = (tmp_path / "out" / "report.md").read_text()
+    for expected in ("WarmKV adaptive", "WarmKV ssd", "+ prefix caching", "4 bits"):
+        assert expected in report
+
+
+def test_a_failed_server_still_shows_up_in_the_report(tmp_path):
+    results = {
+        "machine": {"chip": "M1", "memory_gigabytes": 32, "date": "-", "mlx": "1", "vllm": None},
+        "settings": {"model": "tiny", "kv_gigabytes": 1},
+        "agents": {"vLLM": {"error": "it crashed"}},
+    }
+    write_report(results, tmp_path / "report.md")
+    assert "| vLLM | failed |" in (tmp_path / "report.md").read_text()
+
+
+def test_stops_early_if_the_disk_is_almost_full(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_all, "FREE_DISK_GIGABYTES", 1e9)
+    with pytest.raises(SystemExit, match="disk"):
+        run_all._check_machine(tmp_path)
