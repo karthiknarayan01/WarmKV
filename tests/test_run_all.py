@@ -27,7 +27,8 @@ def test_one_command_writes_a_full_report(tmp_path, monkeypatch):
     results = json.loads((tmp_path / "out" / "results.json").read_text())
     assert "error" not in str(results), results
     report = (tmp_path / "out" / "report.md").read_text()
-    names = ("WarmKV adaptive", "WarmKV ssd", "+ prefix caching", "4 bits", "Time per step")
+    names = ("WarmKV adaptive", "WarmKV ssd", "+ prefix caching", "4 bits")
+    names += ("Time per step", "free rows")
     for expected in names:
         assert expected in report
 

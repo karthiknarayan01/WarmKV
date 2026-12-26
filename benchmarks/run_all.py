@@ -21,10 +21,11 @@ import warmkv
 from benchmarks.agent_trace import TraceSettings
 from benchmarks.compare_servers import compare_servers
 from benchmarks.compression_quality import measure_compression
+from benchmarks.guessing import REPLY_COUNTS, measure_guessing
 from benchmarks.report import write_report
 from benchmarks.row_cost import measure_row_cost
 from benchmarks.servers import find_vllm
-from benchmarks.techniques import measure_guessing, measure_techniques
+from benchmarks.techniques import measure_techniques
 from warmkv.model.loader import load_model
 from warmkv.tokenizer import Tokenizer
 
@@ -61,6 +62,12 @@ def main() -> None:
             args.model, rush, args.kv_gb, folder / "rush", approaches=["adaptive"]
         ),
         "techniques": lambda: _measure_in_this_process(args.model, args.quick),
+        "guessing": lambda: measure_guessing(
+            load_model(args.model),
+            Tokenizer(args.model).encode_chat,
+            reply_counts=(3,) if args.quick else REPLY_COUNTS,
+            rounds=1 if args.quick else 5,
+        ),
         "rows": lambda: measure_row_cost(load_model(args.model), rounds=2 if args.quick else 20),
     }
     for name, measure in parts.items():
@@ -87,7 +94,6 @@ def _measure_in_this_process(model_name: str, quick: bool) -> dict:
     model, tokenizer = load_model(model_name), Tokenizer(model_name)
     return {
         "speed": measure_techniques(model, tokenizer.encode, num_requests=4 if quick else 16),
-        "guessing": measure_guessing(model, tokenizer.encode_chat),
         "compression": measure_compression(model, tokenizer.encode, num_texts=2 if quick else 8),
     }
 
@@ -129,7 +135,9 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--kv-gb", type=float, default=3.0, help="KV memory for each server")
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument(
-        "--only", choices=["agents", "rush", "techniques", "rows"], help="Run a single part"
+        "--only",
+        choices=["agents", "rush", "techniques", "guessing", "rows"],
+        help="Run a single part",
     )
     parser.add_argument("--quick", action="store_true", help="A short run to test the setup")
     return parser.parse_args()

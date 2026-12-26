@@ -38,25 +38,10 @@ def measure_techniques(model: Llama, encode, num_requests: int = 16) -> dict[str
     settings = dict(BATCHING_ONLY)
     for name, change in TECHNIQUES:
         settings |= change
-        results[name] = _measure_engine(model, requests, EngineConfig(**settings))
+        results[name] = measure_engine(model, requests, EngineConfig(**settings))
         # Give the KV pool back before the next engine creates its own.
         mx.clear_cache()
     return results
-
-
-def measure_guessing(model: Llama, encode_chat) -> dict[str, dict]:
-    """Guessing helps when the reply repeats the prompt. So we ask for a small code edit."""
-    code = "\n".join(
-        f"def load_{name}(path):\n    with open(path) as file:\n        return parse_{name}(file)\n"
-        for name in ("users", "orders", "invoices", "payments", "products", "reviews")
-    )
-    question = f"Add a one line docstring to every function. Reply with only the code.\n\n{code}"
-    prompt = encode_chat([{"role": "user", "content": question}])
-    requests = [(prompt, SamplingParams(max_tokens=300))]
-    return {
-        name: _measure_engine(model, requests, EngineConfig(num_blocks=256, max_guesses=guesses))
-        for name, guesses in (("One reply without guessing", 0), ("One reply with guessing", 6))
-    }
 
 
 def _build_requests(encode, count: int) -> list[tuple[list[int], SamplingParams]]:
@@ -76,7 +61,8 @@ def _measure_simple(model: Llama, requests) -> dict:
     return _summarize(times)
 
 
-def _measure_engine(model: Llama, requests, config: EngineConfig) -> dict:
+def measure_engine(model: Llama, requests, config: EngineConfig) -> dict:
+    """Serve all requests at once and measure how fast the replies come."""
     engine = Engine(model, config)
     # The first steps on a GPU are slow. Run something small that doesn't count.
     engine.generate([[1, 2, 3]], SamplingParams(max_tokens=8))
