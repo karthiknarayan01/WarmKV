@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
+from warmkv.kv.prefix_cache import PrefixCachingAllocator
 from warmkv.model import Llama
 from warmkv.model_runner import ModelRunner, ModelStep
 from warmkv.sampling import SamplingParams
@@ -26,7 +27,7 @@ class Engine:
     def __init__(self, model: Llama, config: EngineConfig | None = None):
         self.config = config or EngineConfig()
         self._stop_tokens = set(model.config.eos_token_ids)
-        self._allocator = BlockAllocator(self.config.num_blocks)
+        self._allocator = _create_allocator(self.config)
         self._scheduler = Scheduler(self.config, self._allocator)
         dtype = model.norm.weight.dtype
         cache = PagedKVCache(model.config, self.config.num_blocks, self.config.block_size, dtype)
@@ -96,9 +97,20 @@ class Engine:
         step = self._runner.build(batch, self._in_flight)
         for chunk in batch:
             chunk.sequence.num_computed += chunk.count
+            self._remember_full_blocks(chunk.sequence)
         for sequence in step.sequences:
             sequence.tokens.append(PENDING)
         return step
+
+    def _remember_full_blocks(self, sequence: Sequence) -> None:
+        """Let later requests reuse this sequence's blocks.
+
+        The blocks may not be written yet. That is fine because any step that reads them
+        runs after this one.
+        """
+        if self.config.prefix_caching:
+            num_full = sequence.hash_full_blocks(self.config.block_size)
+            self._allocator.remember(sequence.blocks[:num_full], sequence.block_hashes[:num_full])
 
     def _collect(self, step: ModelStep) -> list[NewToken]:
         """Read the finished tokens and replace the placeholders with them."""
@@ -111,6 +123,7 @@ class Engine:
             sequence.finish_reason = self._finish_reason(sequence, index)
             if sequence.is_finished:
                 del sequence.tokens[index + 1 :]
+                self._remember_full_blocks(sequence)
                 self._scheduler.finish(sequence)
             new_tokens.append(NewToken(sequence.request_id, token, sequence.finish_reason))
         return new_tokens
@@ -125,3 +138,9 @@ class Engine:
         if index + 1 - sequence.prompt_length >= params.max_tokens:
             return "length"
         return None
+
+
+def _create_allocator(config: EngineConfig) -> BlockAllocator:
+    if config.prefix_caching:
+        return PrefixCachingAllocator(config.num_blocks)
+    return BlockAllocator(config.num_blocks)

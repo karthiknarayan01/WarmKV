@@ -29,6 +29,7 @@ class Scheduler:
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.num_preemptions = 0
+        self.num_reused_tokens = 0
         # These two only matter while a batch is being built.
         self._budget = 0
         self._just_preempted = False
@@ -83,11 +84,24 @@ class Scheduler:
         batch = []
         while self.waiting and self._budget and len(self.running) < self._config.max_running:
             sequence = self.waiting[0]
+            self._reuse_prefix(sequence)
             if not self._grow_blocks(sequence):
+                self._release_blocks(sequence)
                 break
+            self.num_reused_tokens += sequence.num_computed
             self.running.append(self.waiting.popleft())
             batch.append(self._next_chunk(sequence))
         return batch
+
+    def _reuse_prefix(self, sequence: Sequence) -> None:
+        """Skip the tokens whose keys and values are already in the cache."""
+        if not self._config.prefix_caching:
+            return
+        sequence.hash_full_blocks(self._config.block_size)
+        # Leave at least one token out. The model must run on something to pick the next one.
+        most_blocks = (len(sequence.tokens) - 1) // self._config.block_size
+        sequence.blocks = self._allocator.find_prefix(sequence.block_hashes[:most_blocks])
+        sequence.num_computed = len(sequence.blocks) * self._config.block_size
 
     def _next_chunk(self, sequence: Sequence) -> ScheduledChunk:
         """Take as many of the sequence's unread tokens as the budget allows."""
@@ -113,7 +127,6 @@ class Scheduler:
         """
         self.running.remove(sequence)
         self._release_blocks(sequence)
-        sequence.num_computed = 0
         self.waiting.appendleft(sequence)
         self._just_preempted = True
         self.num_preemptions += 1
@@ -121,6 +134,7 @@ class Scheduler:
     def _release_blocks(self, sequence: Sequence) -> None:
         self._allocator.release(sequence.blocks)
         sequence.blocks = []
+        sequence.num_computed = 0
 
     def _blocks_for_whole_life(self, sequence: Sequence) -> int:
         longest = sequence.prompt_length + sequence.params.max_tokens
