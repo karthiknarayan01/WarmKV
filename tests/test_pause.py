@@ -60,6 +60,13 @@ def test_kept_agents_continue_without_reading_their_history_again(model):
     assert engine._scheduler.num_reused_tokens >= len(prompt + reply) - 1
 
 
+def test_dropped_agents_free_their_memory_at_once(model):
+    engine = make_engine(model, "drop")
+    _run_turn(engine, random_prompts(1, shortest=30, longest=30)[0])
+    assert len(engine._sessions) == 1
+    assert engine._allocator.num_available == 200
+
+
 def _run_turn(engine: Engine, prompt: list[int], session_id: str = "agent") -> list[int]:
     engine.add_request(prompt, PARAMS, session_id=session_id)
     output = []
