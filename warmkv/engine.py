@@ -33,6 +33,7 @@ class Engine:
         cache = PagedKVCache(model.config, self.config.num_blocks, self.config.block_size, dtype)
         self._runner = ModelRunner(model, cache)
         self._in_flight: ModelStep | None = None
+        self.num_accepted_guesses = 0
         self._ids = itertools.count()
 
     @property
@@ -113,20 +114,36 @@ class Engine:
             self._allocator.remember(sequence.blocks[:num_full], sequence.block_hashes[:num_full])
 
     def _collect(self, step: ModelStep) -> list[NewToken]:
-        """Read the finished tokens and replace the placeholders with them."""
+        """Read the finished tokens and hand them out."""
         new_tokens = []
-        for sequence, index, token in step.results():
+        for sequence, index, tokens in step.results():
             if sequence.is_finished:
                 # We found out too late that it was done and ran it once more. Ignore that.
                 continue
-            sequence.tokens[index] = token
-            sequence.finish_reason = self._finish_reason(sequence, index)
-            if sequence.is_finished:
-                del sequence.tokens[index + 1 :]
-                self._remember_full_blocks(sequence)
-                self._scheduler.finish(sequence)
-            new_tokens.append(NewToken(sequence.request_id, token, sequence.finish_reason))
+            # Accepted guesses already have their keys and values in the cache.
+            sequence.num_computed += len(tokens) - 1
+            self.num_accepted_guesses += len(tokens) - 1
+            new_tokens += self._append_tokens(sequence, index, tokens)
         return new_tokens
+
+    def _append_tokens(self, sequence: Sequence, index: int, tokens: list[int]) -> list[NewToken]:
+        """Put tokens in the sequence. The first one replaces the placeholder at `index`."""
+        added = []
+        for position, token in enumerate(tokens, start=index):
+            sequence.tokens[position : position + 1] = [token]
+            sequence.finish_reason = self._finish_reason(sequence, position)
+            added.append(NewToken(sequence.request_id, token, sequence.finish_reason))
+            if sequence.is_finished:
+                self._close(sequence, num_tokens=position + 1)
+                break
+        return added
+
+    def _close(self, sequence: Sequence, num_tokens: int) -> None:
+        """Drop anything after the final token and give the memory back."""
+        del sequence.tokens[num_tokens:]
+        sequence.num_computed = min(sequence.num_computed, num_tokens)
+        self._remember_full_blocks(sequence)
+        self._scheduler.finish(sequence)
 
     def _finish_reason(self, sequence: Sequence, index: int) -> str | None:
         """Decide if the token at `index` ends the request."""

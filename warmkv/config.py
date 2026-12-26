@@ -13,6 +13,8 @@ class EngineConfig:
     max_running: the most requests that can generate at the same time.
     prefix_caching: let requests that start with the same tokens share their KV blocks.
     overlap_steps: prepare the next step while the GPU is still busy with the current one.
+    max_guesses: how many tokens to guess ahead per reply. 0 turns guessing off. Guessing
+        needs the real tokens of the last step. So it also turns `overlap_steps` off.
     """
 
     num_blocks: int = 1024
@@ -21,3 +23,8 @@ class EngineConfig:
     max_running: int = 32
     prefix_caching: bool = True
     overlap_steps: bool = True
+    max_guesses: int = 0
+
+    def __post_init__(self):
+        if self.max_guesses:
+            self.overlap_steps = False
