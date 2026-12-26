@@ -30,6 +30,8 @@ def write_report(results: dict, path: Path) -> None:
                 for name, row in techniques["compression"].items()
             ],
         )
+    if "rows" in results:
+        lines += ["", "## Time per step", "", *_row_table(results["rows"])]
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -57,6 +59,16 @@ def _speed_table(rows: dict[str, dict]) -> list[str]:
                 _seconds(row["longest_gap"]),
             ]
             for name, row in rows.items()
+        ],
+    )
+
+
+def _row_table(seconds: dict[str, float]) -> list[str]:
+    return _table(
+        ["Rows", "Step", "Per row"],
+        [
+            [rows, f"{value * 1000:.1f} ms", f"{value * 1000 / int(rows):.2f} ms"]
+            for rows, value in seconds.items()
         ],
     )
 
