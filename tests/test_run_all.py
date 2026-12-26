@@ -5,7 +5,7 @@ import pytest
 from checkpoints import save_checkpoint
 from conftest import tiny_config
 
-from benchmarks import run_all, servers
+from benchmarks import guessing_servers, run_all, servers
 from benchmarks.agent_trace import TraceSettings
 from benchmarks.report import write_report
 from warmkv.model import Llama
@@ -16,12 +16,13 @@ TINY = TraceSettings(3, 2, 40, (50, 90), (5, 20), (2, 6))
 def test_one_command_writes_a_full_report(tmp_path, monkeypatch):
     monkeypatch.setattr(servers, "find_vllm", lambda: None)
     monkeypatch.setattr(run_all, "find_vllm", lambda: None)
+    monkeypatch.setattr(guessing_servers, "find_vllm", lambda: None)
     monkeypatch.setattr(run_all, "QUICK_AGENTS", TINY)
     monkeypatch.setattr(run_all, "QUICK_RUSH", TINY)
     monkeypatch.setattr("benchmarks.agent_trace.TOOL_SECONDS", {"search": 0.05})
     save_checkpoint(Llama(tiny_config(vocab_size=256)), tmp_path / "model")
     arguments = ["--model", str(tmp_path / "model"), "--results", str(tmp_path / "out")]
-    monkeypatch.setattr(sys, "argv", ["run_all", *arguments, "--kv-gb", "0.0004", "--quick"])
+    monkeypatch.setattr(sys, "argv", ["run_all", *arguments, "--kv-gb", "0.01", "--quick"])
     run_all.main()
 
     results = json.loads((tmp_path / "out" / "results.json").read_text())

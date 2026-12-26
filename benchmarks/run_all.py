@@ -22,6 +22,7 @@ from benchmarks.agent_trace import TraceSettings
 from benchmarks.compare_servers import compare_servers
 from benchmarks.compression_quality import measure_compression
 from benchmarks.guessing import REPLY_COUNTS, measure_guessing
+from benchmarks.guessing_servers import compare_guessing
 from benchmarks.report import write_report
 from benchmarks.row_cost import measure_row_cost
 from benchmarks.servers import find_vllm
@@ -67,6 +68,13 @@ def main() -> None:
             Tokenizer(args.model).encode_chat,
             reply_counts=(3,) if args.quick else REPLY_COUNTS,
             rounds=1 if args.quick else 5,
+        ),
+        "guessing-vllm": lambda: compare_guessing(
+            args.model,
+            args.kv_gb,
+            folder / "guessing",
+            reply_counts=(3,) if args.quick else REPLY_COUNTS,
+            rounds=1 if args.quick else 3,
         ),
         "rows": lambda: measure_row_cost(load_model(args.model), rounds=2 if args.quick else 20),
     }
@@ -136,7 +144,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--results", type=Path, default=Path("results"))
     parser.add_argument(
         "--only",
-        choices=["agents", "rush", "techniques", "guessing", "rows"],
+        choices=["agents", "rush", "techniques", "guessing", "guessing-vllm", "rows"],
         help="Run a single part",
     )
     parser.add_argument("--quick", action="store_true", help="A short run to test the setup")

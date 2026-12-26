@@ -31,6 +31,9 @@ def write_report(results: dict, path: Path) -> None:
         )
     if "guessing" in results:
         lines += ["", "## Guessing ahead", "", *_guessing_table(results["guessing"])]
+    if "guessing-vllm" in results:
+        lines += ["", "## Guessing ahead next to vLLM", ""]
+        lines += _guessing_table(results["guessing-vllm"])
     if "rows" in results:
         lines += ["", "## Time per step", "", *_row_table(results["rows"])]
     path.write_text("\n".join(lines) + "\n")
@@ -65,13 +68,13 @@ def _speed_table(rows: dict[str, dict]) -> list[str]:
 
 
 def _guessing_table(rows: dict[str, dict]) -> list[str]:
-    return _table(
-        ["Reply tokens/s", "Middle", "Lowest", "Highest"],
-        [
-            [name, *(f"{row[key]:.1f}" for key in ("middle", "lowest", "highest"))]
-            for name, row in rows.items()
-        ],
-    )
+    lines = []
+    for name, row in rows.items():
+        if "error" in row:
+            lines.append([name, "failed", "", ""])
+        else:
+            lines.append([name, *(f"{row[key]:.1f}" for key in ("middle", "lowest", "highest"))])
+    return _table(["Reply tokens/s", "Middle", "Lowest", "Highest"], lines)
 
 
 def _row_table(seconds: dict[str, float]) -> list[str]:

@@ -1,4 +1,4 @@
-from benchmarks.guessing import THINGS, WAYS_TO_GUESS, _ask_for_an_edit, measure_guessing
+from benchmarks.guessing import THINGS, WAYS_TO_GUESS, ask_for_an_edit, measure_guessing
 
 
 def _encode_chat(messages: list[dict]) -> list[int]:
@@ -13,5 +13,5 @@ def test_measures_every_way_to_guess(model):
 
 
 def test_every_agent_edits_different_code():
-    questions = {str(_ask_for_an_edit(thing)) for thing in THINGS}
+    questions = {str(ask_for_an_edit(thing)) for thing in THINGS}
     assert len(questions) == len(THINGS)
