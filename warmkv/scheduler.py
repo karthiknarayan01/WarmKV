@@ -1,11 +1,12 @@
 """Decides which requests take part in each step."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.sequence import Sequence
+from warmkv.speculation import guess_from_history
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,8 @@ class ScheduledChunk:
     sequence: Sequence
     start: int
     count: int
+    # Guessed tokens that come after the known ones.
+    guesses: list[int] = field(default_factory=list)
 
     @property
     def reaches_the_end(self) -> bool:
@@ -73,7 +76,8 @@ class Scheduler:
                 break
             if sequence.has_all_tokens:
                 continue  # Its last token is still on the GPU. There is nothing left to run.
-            while sequence in self.running and not self._grow_blocks(sequence):
+            count = self._affordable(sequence)
+            while sequence in self.running and not self._grow_blocks(sequence, count):
                 self._preempt(self.running[-1])
             if sequence in self.running:
                 batch.append(self._next_chunk(sequence))
@@ -85,7 +89,7 @@ class Scheduler:
         while self.waiting and self._budget and len(self.running) < self._config.max_running:
             sequence = self.waiting[0]
             self._reuse_prefix(sequence)
-            if not self._grow_blocks(sequence):
+            if not self._grow_blocks(sequence, self._affordable(sequence)):
                 self._release_blocks(sequence)
                 break
             self.num_reused_tokens += sequence.num_computed
@@ -105,14 +109,27 @@ class Scheduler:
 
     def _next_chunk(self, sequence: Sequence) -> ScheduledChunk:
         """Take as many of the sequence's unread tokens as the budget allows."""
-        count = min(sequence.num_uncomputed, self._budget)
+        count = self._affordable(sequence)
         self._budget -= count
-        return ScheduledChunk(sequence, sequence.num_computed, count)
+        guesses = self._guess(sequence) if count == sequence.num_uncomputed == 1 else []
+        self._budget -= len(guesses)
+        return ScheduledChunk(sequence, sequence.num_computed, count, guesses)
 
-    def _grow_blocks(self, sequence: Sequence) -> bool:
-        """Make sure the next chunk has room. Returns False if memory is full."""
-        end = sequence.num_computed + min(sequence.num_uncomputed, self._budget)
-        needed = blocks_needed(end, self._config.block_size)
+    def _guess(self, sequence: Sequence) -> list[int]:
+        """Guess ahead if there is budget and memory left. Never push anyone out for it."""
+        # The model always adds one token of its own after the accepted guesses.
+        still_wanted = sequence.params.max_tokens - sequence.num_generated - 1
+        most = min(self._config.max_guesses, self._budget, still_wanted)
+        guesses = guess_from_history(sequence.tokens, most)
+        return guesses if self._grow_blocks(sequence, 1 + len(guesses)) else []
+
+    def _affordable(self, sequence: Sequence) -> int:
+        """How many of the sequence's unread tokens fit in this step."""
+        return min(sequence.num_uncomputed, self._budget)
+
+    def _grow_blocks(self, sequence: Sequence, count: int) -> bool:
+        """Make sure the next `count` tokens have room. Returns False if memory is full."""
+        needed = blocks_needed(sequence.num_computed + count, self._config.block_size)
         new_blocks = self._allocator.allocate(max(0, needed - len(sequence.blocks)))
         if new_blocks is None:
             return False

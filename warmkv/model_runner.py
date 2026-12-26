@@ -7,6 +7,7 @@ from warmkv.model import Llama
 from warmkv.sampling import sample
 from warmkv.scheduler import ScheduledChunk
 from warmkv.sequence import PENDING, Sequence
+from warmkv.speculation import check_guesses
 
 
 class ModelRunner:
@@ -16,34 +17,41 @@ class ModelRunner:
 
     def build(self, batch: list[ScheduledChunk], previous: "ModelStep | None") -> "ModelStep":
         """Describe one model pass. Nothing runs until `ModelStep.start` is called."""
-        positions, spans, last_rows, finishing = [], [], [], []
+        positions, spans, finishing = [], [], []
+        scored_rows, params = [], []
         for chunk in batch:
-            positions += range(chunk.start, chunk.start + chunk.count)
-            spans.append(Span(chunk.sequence.blocks, chunk.start, chunk.count))
+            count = chunk.count + len(chunk.guesses)
+            positions += range(chunk.start, chunk.start + count)
+            spans.append(Span(chunk.sequence.blocks, chunk.start, count))
             if chunk.reaches_the_end:
-                last_rows.append(len(positions) - 1)
-                finishing.append(chunk.sequence)
+                # The last known token and every guess after it predict one token each.
+                first = len(positions) - 1 - len(chunk.guesses)
+                scored_rows += range(first, len(positions))
+                params += [chunk.sequence.params] * (1 + len(chunk.guesses))
+                finishing.append(chunk)
 
         attend = self._cache.for_step(spans)
         hidden = self._model(_input_tokens(batch, previous), mx.array(positions), attend)
         if not finishing:
             # Only pieces of long prompts. Nothing to pick yet but the cache must fill up.
             return ModelStep([], hidden, self._cache)
-        # Scoring the vocabulary is expensive. Only the last token of a sequence needs it.
-        logits = self._model.logits(hidden[mx.array(last_rows)])
-        tokens = sample(logits, [sequence.params for sequence in finishing])
-        return ModelStep(finishing, tokens, self._cache)
+        # Scoring the vocabulary is expensive. Only the rows that predict something need it.
+        logits = self._model.logits(hidden[mx.array(scored_rows)])
+        if any(chunk.guesses for chunk in finishing):
+            return ModelStep(finishing, _check_all_guesses(logits, finishing, params), self._cache)
+        return ModelStep(finishing, sample(logits, params), self._cache)
 
 
 class ModelStep:
     """One model pass and the tokens it will produce."""
 
-    def __init__(self, sequences: list[Sequence], output: mx.array, cache: PagedKVCache):
-        self.sequences = sequences
+    def __init__(self, finishing: list[ScheduledChunk], output: mx.array, cache: PagedKVCache):
+        self.sequences = [chunk.sequence for chunk in finishing]
         self.output = output
+        self._num_guesses = [len(chunk.guesses) for chunk in finishing]
         self._cache = cache
         # Where each new token goes in its sequence.
-        self._indexes = [len(sequence.tokens) for sequence in sequences]
+        self._indexes = [len(sequence.tokens) for sequence in self.sequences]
 
     def start(self) -> None:
         """Send the work to the GPU and return right away.
@@ -56,11 +64,43 @@ class ModelStep:
     def wait(self) -> None:
         mx.synchronize()
 
-    def results(self) -> list[tuple[Sequence, int, int]]:
-        """Return (sequence, index, token) for every new token. Waits if needed."""
+    def results(self) -> list[tuple[Sequence, int, list[int]]]:
+        """Return (sequence, index, new tokens) for each sequence. Waits if needed.
+
+        There is one new token plus one for every accepted guess.
+        """
         if not self.sequences:
             return []
-        return list(zip(self.sequences, self._indexes, self.output.tolist(), strict=True))
+        rows = iter(self.output.tolist())
+        found = []
+        for sequence, index, num_guesses in zip(
+            self.sequences, self._indexes, self._num_guesses, strict=True
+        ):
+            candidates = [next(rows) for _ in range(1 + num_guesses)]
+            found.append((sequence, index, _keep_accepted(candidates)))
+        return found
+
+
+def _check_all_guesses(logits: mx.array, chunks: list[ScheduledChunk], params) -> mx.array:
+    """Return a (token, was the guess right) pair for every row."""
+    # The last row of a chunk has nothing to check. Any number works as its guess because
+    # the token that comes out is a normal sample no matter what was guessed.
+    guesses = mx.array([guess for chunk in chunks for guess in [*chunk.guesses, 0]])
+    accepted, replacement = check_guesses(logits, guesses, params)
+    tokens = mx.where(accepted, guesses, replacement)
+    return mx.stack([tokens, accepted.astype(tokens.dtype)], axis=1)
+
+
+def _keep_accepted(candidates: list) -> list[int]:
+    """Keep tokens up to the first wrong guess. Everything after it was built on a mistake."""
+    if not isinstance(candidates[0], list):
+        return candidates
+    tokens = []
+    for token, was_right in candidates:
+        tokens.append(token)
+        if not was_right:
+            break
+    return tokens
 
 
 def _input_tokens(batch: list[ScheduledChunk], previous: ModelStep | None) -> mx.array:
@@ -72,6 +112,7 @@ def _input_tokens(batch: list[ScheduledChunk], previous: ModelStep | None) -> mx
             tokens[-1] = 0
             pending_rows.append(len(tokens) - 1)
             sources.append(previous.sequences.index(chunk.sequence))
+        tokens += chunk.guesses
 
     inputs = mx.array(tokens)
     if pending_rows:
