@@ -8,6 +8,7 @@ import uvicorn
 from warmkv.config import EngineConfig
 from warmkv.engine import Engine
 from warmkv.model.loader import load_model
+from warmkv.model.number_format import FORMATS
 from warmkv.pause.tool_names import find_tool_name
 from warmkv.server.app import create_app
 from warmkv.tokenizer import Tokenizer
@@ -16,7 +17,8 @@ from warmkv.tokenizer import Tokenizer
 def main() -> None:
     args = _parse_args()
     config = EngineConfig(**{f.name: getattr(args, f.name) for f in fields(EngineConfig)})
-    model = load_model(args.model, quantize_bits=args.quantize_bits)
+    dtype = FORMATS.get(args.dtype)
+    model = load_model(args.model, dtype=dtype, quantize_bits=args.quantize_bits)
     tokenizer = Tokenizer(args.model)
     engine = Engine(model, config, find_tool=lambda reply: find_tool_name(tokenizer.decode(reply)))
     app = create_app(engine, tokenizer, args.model)
@@ -26,6 +28,12 @@ def main() -> None:
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Serve a Llama model over HTTP.")
     parser.add_argument("--model", required=True, help="Hugging Face name or local folder")
+    parser.add_argument(
+        "--dtype",
+        choices=["auto", *FORMATS],
+        default="auto",
+        help="Number format to run in. Auto takes the one this chip is fast at",
+    )
     parser.add_argument("--quantize-bits", type=int, choices=[4, 8], help="Shrink the weights")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
