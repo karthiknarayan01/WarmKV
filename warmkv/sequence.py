@@ -24,8 +24,10 @@ class Sequence:
     block_hashes: list[bytes] = field(default_factory=list)
     # How many tokens already have their keys and values in the cache.
     num_computed: int = 0
-    num_right_guesses: int = 0
-    num_wrong_guesses: int = 0
+    # What we think comes next. We remember it even if there was no room to try it.
+    guesses: list[int] = field(default_factory=list)
+    # How often a guess for this reply is right. We learn the real number as we go.
+    guess_hit_rate: float = 0.5
     finish_reason: str | None = None
 
     def __post_init__(self):
@@ -53,16 +55,17 @@ class Sequence:
         """Tokens the model still has to read. The whole prompt at first. Then 1 per step."""
         return len(self.tokens) - self.num_computed
 
-    @property
-    def guess_hit_rate(self) -> float:
-        """How often a guess for this reply is right. Starts at one half and learns from there."""
-        num_checked = self.num_right_guesses + self.num_wrong_guesses
-        return (self.num_right_guesses + 1) / (num_checked + 2)
+    def learn_from(self, tokens: list[int]) -> None:
+        """Compare our guesses with the real tokens. New results count more than old ones.
 
-    def record_guesses(self, num_made: int, num_right: int) -> None:
-        self.num_right_guesses += num_right
-        # Guesses after the first wrong one were never really checked. So they don't count.
-        self.num_wrong_guesses += num_right < num_made
+        This also works for guesses we did not try. So we notice when a reply starts to repeat
+        itself even if we stopped guessing for it.
+        """
+        for guess, token in zip(self.guesses, tokens, strict=False):
+            is_right = guess == token
+            self.guess_hit_rate += 0.1 * (is_right - self.guess_hit_rate)
+            if not is_right:
+                break  # The guesses after a wrong one make no sense anymore.
 
     @property
     def is_finished(self) -> bool:

@@ -29,7 +29,7 @@ def test_one_command_writes_a_full_report(tmp_path, monkeypatch):
     assert "error" not in str(results), results
     report = (tmp_path / "out" / "report.md").read_text()
     names = ("WarmKV adaptive", "WarmKV ssd", "+ prefix caching", "4 bits")
-    names += ("Time per step", "free rows")
+    names += ("Time per step", "fitted guesses")
     for expected in names:
         assert expected in report
 

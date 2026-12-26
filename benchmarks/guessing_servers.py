@@ -71,7 +71,7 @@ def _servers(model: str, plan: MemoryPlan) -> list[ServerSpec]:
 
     servers = [
         ours("WarmKV"),
-        ours("WarmKV with free rows", "--max-guesses", "7", "--guess-in-free-rows"),
+        ours("WarmKV with fitted guesses", "--max-guesses", "7", "--fit-guesses"),
     ]
     program = find_vllm()
     if program:

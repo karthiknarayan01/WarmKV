@@ -17,6 +17,7 @@ from warmkv.pause.paused_sessions import PausedSessions
 from warmkv.sampling import SamplingParams
 from warmkv.scheduler import Scheduler
 from warmkv.sequence import PENDING, Sequence
+from warmkv.step_times import measure_step_times
 
 
 @dataclass(frozen=True)
@@ -44,8 +45,9 @@ class Engine:
         self._costs = PauseCosts()
         approach = create_approach(self.config, cache, self._allocator, self._costs)
         self._sessions = PausedSessions(approach, cache, self._allocator, self._costs)
-        self._scheduler = Scheduler(self.config, self._allocator, self._sessions)
         self._runner = ModelRunner(model, cache)
+        step_times = _time_steps(self.config, self._runner)
+        self._scheduler = Scheduler(self.config, self._allocator, self._sessions, step_times)
         self._find_tool = find_tool
         self._in_flight: ModelStep | None = None
         self.num_accepted_guesses = 0
@@ -156,14 +158,14 @@ class Engine:
     def _collect(self, step: ModelStep) -> list[NewToken]:
         """Read the finished tokens and hand them out."""
         new_tokens = []
-        for sequence, index, tokens, num_guesses in step.results():
+        for sequence, index, tokens in step.results():
             if sequence.is_finished:
                 # We found out too late that it was done and ran it once more. Ignore that.
                 continue
             # Accepted guesses already have their keys and values in the cache.
             num_right = len(tokens) - 1
             sequence.num_computed += num_right
-            sequence.record_guesses(num_guesses, num_right)
+            sequence.learn_from(tokens)
             self.num_accepted_guesses += num_right
             new_tokens += self._append_tokens(sequence, index, tokens)
         return new_tokens
@@ -201,6 +203,12 @@ class Engine:
         if index + 1 - sequence.prompt_length >= params.max_tokens:
             return "length"
         return None
+
+
+def _time_steps(config: EngineConfig, runner: ModelRunner) -> list[float] | None:
+    if config.max_guesses and config.fit_guesses:
+        return measure_step_times(runner, config.num_blocks, config.block_size)
+    return None
 
 
 def _create_allocator(config: EngineConfig) -> BlockAllocator:

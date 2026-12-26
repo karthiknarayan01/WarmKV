@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 
 from warmkv.config import EngineConfig
-from warmkv.free_rows import count_free_rows, share_rows
+from warmkv.guess_budget import share_guesses
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.pause.paused_sessions import PausedSessions, ResumeResult
 from warmkv.sequence import Sequence
@@ -33,8 +33,16 @@ class ScheduledChunk:
 
 
 class Scheduler:
-    def __init__(self, config: EngineConfig, allocator: BlockAllocator, sessions: PausedSessions):
+    def __init__(
+        self,
+        config: EngineConfig,
+        allocator: BlockAllocator,
+        sessions: PausedSessions,
+        step_times: list[float] | None = None,
+    ):
+        """`step_times[n]` is the time for a step with n rows. See `guess_budget`."""
         self._config = config
+        self._step_times = step_times
         self._allocator = allocator
         self._sessions = sessions
         self.waiting: deque[Sequence] = deque()
@@ -149,27 +157,42 @@ class Scheduler:
 
     def _add_guesses(self, batch: list[ScheduledChunk]) -> list[ScheduledChunk]:
         """Fill what is left of the step with guesses. Never push anyone out for it."""
-        num_rows = self._budget
-        if self._config.guess_in_free_rows:
-            num_rows = min(num_rows, count_free_rows(sum(chunk.count for chunk in batch)))
-        guesses = [self._guess(chunk, most=num_rows) for chunk in batch]
-        hit_rates = [chunk.sequence.guess_hit_rate for chunk in batch]
-        shares = share_rows(num_rows, hit_rates, wanted=[len(g) for g in guesses])
+        for chunk in batch:
+            chunk.sequence.guesses = self._guess(chunk)
+        shares = self._share_guesses(batch)
         return [
-            replace(chunk, guesses=guesses[i][: shares[i]])
-            if self._grow_blocks(chunk.sequence, chunk.count + shares[i])
+            replace(chunk, guesses=chunk.sequence.guesses[:share])
+            if self._grow_blocks(chunk.sequence, chunk.count + share)
             else chunk
-            for i, chunk in enumerate(batch)
+            for chunk, share in zip(batch, shares, strict=True)
         ]
 
-    def _guess(self, chunk: ScheduledChunk, most: int) -> list[int]:
+    def _share_guesses(self, batch: list[ScheduledChunk]) -> list[int]:
+        """Decide how many guesses each chunk may add."""
+        wanted = [len(chunk.sequence.guesses) for chunk in batch]
+        if self._step_times is None:
+            shares = []
+            for count in wanted:
+                shares.append(min(count, self._budget))
+                self._budget -= shares[-1]
+            return shares
+        num_rows = sum(chunk.count for chunk in batch)
+        return share_guesses(
+            num_rows,
+            num_replies=sum(chunk.reaches_the_end for chunk in batch),
+            step_times=self._step_times[: num_rows + self._budget + 1],
+            hit_rates=[chunk.sequence.guess_hit_rate for chunk in batch],
+            wanted=wanted,
+        )
+
+    def _guess(self, chunk: ScheduledChunk) -> list[int]:
         if not chunk.can_guess:
             return []
         sequence = chunk.sequence
         # The model always adds one token of its own after the accepted guesses.
         still_wanted = sequence.params.max_tokens - sequence.num_generated - 1
         return guess_from_history(
-            sequence.tokens, max_guesses=min(self._config.max_guesses, most, still_wanted)
+            sequence.tokens, max_guesses=min(self._config.max_guesses, still_wanted)
         )
 
     def _affordable(self, sequence: Sequence) -> int:

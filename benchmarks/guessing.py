@@ -19,9 +19,9 @@ REPLY_COUNTS = (1, 3, 5, 8)
 WAYS_TO_GUESS = {
     "no guessing": {},
     "3 guesses each": {"max_guesses": 3},
-    # The same limit as for free rows. Then the only difference is how guesses are shared.
+    # The same limit as for fitted guesses. Then the only difference is how many we make.
     "7 guesses each": {"max_guesses": 7},
-    "guesses in free rows": {"max_guesses": 7, "guess_in_free_rows": True},
+    "fitted guesses": {"max_guesses": 7, "fit_guesses": True},
 }
 
 # Every agent edits different code. Otherwise they would all be equally easy to guess.
