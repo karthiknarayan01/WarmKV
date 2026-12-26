@@ -35,6 +35,13 @@ class CompressInMemory(PauseApproach):
         self._cache.copy_in(packed.as_snapshot, blocks, start=0)
         session.stash = CompressedStash(packed, blocks, self._cache, self._allocator, self._costs)
 
+    def blocks_after(self, num_tokens: int) -> int:
+        """How many blocks `num_tokens` tokens need once they are compressed."""
+        head_dim, dtype = self._cache.keys[0].shape[-1], self._cache.keys[0].dtype
+        per_token = _numbers_per_token(head_dim, self._config.compress_bits, dtype)
+        num_slots = blocks_needed(num_tokens * per_token, head_dim)
+        return blocks_needed(num_slots, self._cache.block_size)
+
 
 class CompressedStash(KVStash):
     """Compressed keys and values that live in blocks of the normal pool."""
@@ -116,8 +123,8 @@ def _unpack_array(packed: mx.array, num_tokens: int, bits: int) -> mx.array:
     num_heads, _, head_dim = packed.shape
     group_size = _group_size(head_dim)
     num_groups = head_dim // group_size
-    small_size = head_dim * bits // (8 * packed.dtype.size)
-    per_token = small_size + 2 * num_groups
+    per_token = _numbers_per_token(head_dim, bits, packed.dtype)
+    small_size = per_token - 2 * num_groups
 
     flat = packed.reshape(num_heads, -1)[:, : num_tokens * per_token]
     rows = flat.reshape(num_heads, num_tokens, per_token)
@@ -125,6 +132,13 @@ def _unpack_array(packed: mx.array, num_tokens: int, bits: int) -> mx.array:
     return mx.dequantize(
         mx.contiguous(small).view(mx.uint32), scales, biases, group_size=group_size, bits=bits
     )
+
+
+def _numbers_per_token(head_dim: int, bits: int, dtype: mx.Dtype) -> int:
+    """How many numbers of the pool's type one compressed token takes up per head."""
+    small_size = head_dim * bits // (8 * dtype.size)
+    scales_and_biases = 2 * (head_dim // _group_size(head_dim))
+    return small_size + scales_and_biases
 
 
 def _group_size(head_dim: int) -> int:

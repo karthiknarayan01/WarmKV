@@ -3,6 +3,7 @@
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
+from warmkv.pause.adaptive import Adaptive
 from warmkv.pause.approach import PauseApproach
 from warmkv.pause.compress import CompressInMemory
 from warmkv.pause.costs import PauseCosts
@@ -15,6 +16,7 @@ APPROACHES: dict[str, type[PauseApproach]] = {
     "drop": Drop,
     "compress": CompressInMemory,
     "ssd": SaveToSsd,
+    "adaptive": Adaptive,
 }
 
 

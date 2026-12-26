@@ -13,7 +13,7 @@ EXACT = [name for name in APPROACHES if name != "compress"]
 
 
 def make_engine(model, approach: str, **changes) -> Engine:
-    settings = dict(num_blocks=200, block_size=4, max_batch_tokens=16)
+    settings = dict(num_blocks=200, block_size=4, max_batch_tokens=16, adaptive_may_compress=False)
     return Engine(model, EngineConfig(**(settings | changes), pause_approach=approach))
 
 
@@ -30,7 +30,7 @@ def test_pausing_does_not_change_the_output(model, approach, num_blocks, overlap
 @pytest.mark.parametrize("num_blocks", [22, 40, 200])
 @pytest.mark.parametrize("approach", APPROACHES)
 def test_every_agent_finishes_and_all_memory_comes_back(model, approach, num_blocks):
-    engine = make_engine(model, approach, num_blocks=num_blocks)
+    engine = make_engine(model, approach, num_blocks=num_blocks, adaptive_may_compress=True)
     turns = run_agents(engine)
     assert all(len(output) == PARAMS.max_tokens for t in turns.values() for _, output in t)
 

@@ -33,6 +33,12 @@ class PagedKVCache:
         self.values = [mx.zeros(shape, dtype) for _ in range(config.num_layers)]
         mx.eval(self.keys, self.values)
 
+    @property
+    def bytes_per_token(self) -> int:
+        """Size of one token's keys and values in all layers."""
+        num_heads, _, head_dim = self.keys[0].shape
+        return 2 * len(self.keys) * num_heads * head_dim * self.keys[0].dtype.size
+
     def for_step(self, spans: list[Span]) -> "PagedAttention":
         """Prepare attention for one model pass over several sequences."""
         return PagedAttention(self, spans)
