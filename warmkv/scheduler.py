@@ -52,6 +52,10 @@ class Scheduler:
             batch += self._admit_waiting()
         return batch
 
+    def find(self, request_id: str) -> Sequence | None:
+        everyone = [*self.running, *self.waiting]
+        return next((s for s in everyone if s.request_id == request_id), None)
+
     def finish(self, sequence: Sequence) -> None:
         # It can be in the waiting queue if it was preempted while its last token was pending.
         queue = self.running if sequence in self.running else self.waiting
