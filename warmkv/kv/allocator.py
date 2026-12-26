@@ -37,6 +37,9 @@ class BlockAllocator:
         self.share(blocks)
         return blocks
 
+    def is_shared(self, block: int) -> bool:
+        return self._num_owners[block] > 1
+
     def share(self, blocks: list[int]) -> None:
         """Add one more owner to each block."""
         for block in blocks:

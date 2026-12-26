@@ -13,9 +13,7 @@ class Drop(PauseApproach):
     """
 
     def on_pause(self, session: PausedSession) -> None:
-        self.move_out(session)
+        self.drop(session)
 
     def move_out(self, session: PausedSession) -> None:
-        self._allocator.release(session.blocks)
-        session.blocks = []
-        session.tokens = []
+        self.drop(session)

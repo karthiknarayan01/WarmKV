@@ -4,12 +4,14 @@ from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
 from warmkv.kv.paged import PagedKVCache
 from warmkv.pause.approach import PauseApproach
+from warmkv.pause.compress import CompressInMemory
 from warmkv.pause.drop import Drop
 from warmkv.pause.keep import KeepInMemory
 
 APPROACHES: dict[str, type[PauseApproach]] = {
     "keep": KeepInMemory,
     "drop": Drop,
+    "compress": CompressInMemory,
 }
 
 
