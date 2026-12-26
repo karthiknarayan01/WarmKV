@@ -24,7 +24,12 @@ class AsyncEngine:
         self._thread.start()
 
     async def generate(
-        self, request_id: str, prompt: list[int], params: SamplingParams
+        self,
+        request_id: str,
+        prompt: list[int],
+        params: SamplingParams,
+        session_id: str | None = None,
+        tool_name: str | None = None,
     ) -> AsyncIterator[NewToken]:
         """Yield tokens as they are made. Leaving the loop early cancels the request."""
         if not self._thread.is_alive():
@@ -35,7 +40,8 @@ class AsyncEngine:
         def listener(item: NewToken | Exception) -> None:
             loop.call_soon_threadsafe(tokens.put_nowait, item)
 
-        self._messages.put(lambda: self._start_request(request_id, prompt, params, listener))
+        request = (prompt, params, request_id, session_id, tool_name)
+        self._messages.put(lambda: self._start_request(request, listener))
         try:
             while True:
                 item = await tokens.get()
@@ -46,6 +52,9 @@ class AsyncEngine:
                     return
         finally:
             self._messages.put(lambda: self._cancel_request(request_id))
+
+    def stats(self) -> dict[str, int]:
+        return self._engine.stats()
 
     def close(self) -> None:
         """Handle the messages that are already waiting. Then stop the thread."""
@@ -80,9 +89,9 @@ class AsyncEngine:
     def _stop(self) -> None:
         self._is_running = False
 
-    def _start_request(self, request_id, prompt, params, listener) -> None:
+    def _start_request(self, request: tuple, listener) -> None:
         try:
-            self._engine.add_request(prompt, params, request_id)
+            request_id = self._engine.add_request(*request)
             self._listeners[request_id] = listener
         except ValueError as error:
             listener(error)

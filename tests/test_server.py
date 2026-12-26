@@ -51,6 +51,17 @@ def test_a_bad_request_gets_a_400_and_the_server_lives_on(engine_and_client, bad
     assert client.post("/v1/completions", json=good).status_code == 200
 
 
+def test_an_agent_is_remembered_between_requests(engine_and_client):
+    engine, client = engine_and_client
+    body = {"prompt": "x" * 40, "max_tokens": 6, "session_id": "agent", "tool_name": "search"}
+    client.post("/v1/completions", json=body)
+    assert client.get("/stats").json()["paused_sessions"] == 1
+    assert engine._sessions._sessions["agent"].tool_name == "search"
+
+    client.post("/v1/completions", json=body | {"prompt": "x" * 60})
+    assert client.get("/stats").json()["reused_tokens"] >= 40
+
+
 def test_a_client_that_leaves_frees_its_memory(model):
     engine = Engine(model, EngineConfig(num_blocks=64))
     runner = AsyncEngine(engine)
