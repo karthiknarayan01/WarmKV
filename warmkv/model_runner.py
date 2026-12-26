@@ -79,8 +79,8 @@ class ModelStep:
         mx.synchronize()
         return time.perf_counter() - self._started
 
-    def results(self) -> list[tuple[Sequence, int, list[int], int]]:
-        """Return (sequence, index, new tokens, number of guesses). Waits if needed.
+    def results(self) -> list[tuple[Sequence, int, list[int]]]:
+        """Return (sequence, index, new tokens) for each sequence. Waits if needed.
 
         There is one new token plus one for every accepted guess.
         """
@@ -92,7 +92,7 @@ class ModelStep:
             self.sequences, self._indexes, self._num_guesses, strict=True
         ):
             candidates = [next(rows) for _ in range(1 + num_guesses)]
-            found.append((sequence, index, _keep_accepted(candidates), num_guesses))
+            found.append((sequence, index, _keep_accepted(candidates)))
         return found
 
 

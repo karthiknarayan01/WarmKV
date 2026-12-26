@@ -3,7 +3,7 @@ from benchmarks.row_cost import measure_row_cost
 
 
 def test_measures_every_number_of_rows(model):
-    seconds = measure_row_cost(model, rounds=1, context=20)
+    seconds = measure_row_cost(model, rounds=1)
     assert list(seconds) == [str(rows) for rows in range(1, 33)]
     assert all(value > 0 for value in seconds.values())
 
