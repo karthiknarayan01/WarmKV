@@ -19,6 +19,8 @@ class EngineConfig:
     compress_bits: how many bits the "compress" approach keeps per number. 4 or 8.
     ssd_folder: where the "ssd" approach saves files. The system's temp folder if not set.
     ssd_limit_gb: the most disk space the "ssd" approach may use.
+    adaptive_may_compress: let the "adaptive" approach compress. Turn this off if replies
+        must be exactly the same as without a pause.
     """
 
     num_blocks: int = 1024
@@ -28,10 +30,11 @@ class EngineConfig:
     prefix_caching: bool = True
     overlap_steps: bool = True
     max_guesses: int = 0
-    pause_approach: str = "keep"
+    pause_approach: str = "adaptive"
     compress_bits: int = 4
     ssd_folder: str | None = None
     ssd_limit_gb: float = 4.0
+    adaptive_may_compress: bool = True
 
     def __post_init__(self):
         if self.max_guesses:

@@ -56,11 +56,7 @@ class PauseApproach(ABC):
         Agents often share a system prompt. Moving a shared block frees nothing because the
         others still need it. So shared blocks stay where they are.
         """
-        num_shared = 0
-        while num_shared < len(session.blocks) and self._allocator.is_shared(
-            session.blocks[num_shared]
-        ):
-            num_shared += 1
+        num_shared = self.count_shared_blocks(session)
         if num_shared == len(session.blocks):
             return None
 
@@ -70,6 +66,13 @@ class PauseApproach(ABC):
         session.blocks = session.blocks[:num_shared]
         session.first_stashed_token = start
         return snapshot
+
+    def count_shared_blocks(self, session: PausedSession) -> int:
+        """Shared blocks are always at the start because agents share the start of a prompt."""
+        count = 0
+        while count < len(session.blocks) and self._allocator.is_shared(session.blocks[count]):
+            count += 1
+        return count
 
     def on_pause(self, session: PausedSession) -> None:  # noqa: B027
         """Called once when an agent pauses."""
