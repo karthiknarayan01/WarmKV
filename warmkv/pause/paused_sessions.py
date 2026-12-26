@@ -1,5 +1,6 @@
 """Keeps track of paused agents from the moment they pause until they come back."""
 
+import enum
 import time
 
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
@@ -7,6 +8,12 @@ from warmkv.kv.paged import PagedKVCache
 from warmkv.pause.approach import PauseApproach
 from warmkv.pause.session import PausedSession
 from warmkv.sequence import Sequence
+
+
+class ResumeResult(enum.Enum):
+    READY = "ready"
+    STILL_LOADING = "still loading"
+    NO_ROOM = "no room"
 
 
 class PausedSessions:
@@ -35,27 +42,36 @@ class PausedSessions:
         self._sessions[session.session_id] = session
         self._approach.on_pause(session)
 
-    def resume(self, sequence: Sequence, first_chunk: int) -> bool:
+    def resume(self, sequence: Sequence, first_chunk: int) -> ResumeResult:
         """Give the agent's keys and values to its next request.
 
         The sequence may already own blocks from the prefix cache. It gets better ones only
         if the paused session covers more tokens. It also gets room for `first_chunk` new
-        tokens. This way it can start running right away. Returns False if there is no room.
-        Then nothing has changed and we can try again later.
+        tokens. This way it can start running right away. If the result is not READY
+        then nothing has changed and we can try again later.
         """
         session = self._sessions.get(sequence.session_id)
         if session is None:
-            return True
+            return ResumeResult.READY
         usable = self._count_usable_tokens(session, sequence)
         if usable <= sequence.num_computed:
             self.forget(session.session_id)
-            return True
+            return ResumeResult.READY
+
+        if session.stash:
+            session.stash.start_loading()
+            if not session.stash.is_ready():
+                return ResumeResult.STILL_LOADING
+            if session.stash.load() is None:
+                # The data is gone. The model reads the history again.
+                self.forget(session.session_id)
+                return ResumeResult.READY
 
         num_tokens = min(usable + first_chunk, len(sequence.tokens))
         if not self._restore(session, sequence, usable, num_tokens):
-            return False
+            return ResumeResult.NO_ROOM
         self.forget(session.session_id)
-        return True
+        return ResumeResult.READY
 
     def make_room(self, num_blocks: int, keep: PausedSession | None = None) -> None:
         """Ask the approach to free memory. Leaves the session alone that is coming back."""

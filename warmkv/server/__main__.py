@@ -39,7 +39,8 @@ def _add_engine_options(parser: argparse.ArgumentParser) -> None:
             action = argparse.BooleanOptionalAction
             parser.add_argument(flag, action=action, default=setting.default)
         else:
-            parser.add_argument(flag, type=setting.type, default=setting.default)
+            value_type = str if setting.default is None else type(setting.default)
+            parser.add_argument(flag, type=value_type, default=setting.default)
 
 
 if __name__ == "__main__":
