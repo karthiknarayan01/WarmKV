@@ -1,9 +1,10 @@
 """Decides which requests take part in each step."""
 
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from warmkv.config import EngineConfig
+from warmkv.free_rows import count_free_rows, share_rows
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.pause.paused_sessions import PausedSessions, ResumeResult
 from warmkv.sequence import Sequence
@@ -19,6 +20,11 @@ class ScheduledChunk:
     count: int
     # Guessed tokens that come after the known ones.
     guesses: list[int] = field(default_factory=list)
+
+    @property
+    def can_guess(self) -> bool:
+        """True if the model reads just the newest token. We only guess for finished prompts."""
+        return self.count == self.sequence.num_uncomputed == 1
 
     @property
     def reaches_the_end(self) -> bool:
@@ -60,7 +66,7 @@ class Scheduler:
             batch += self._admit_waiting()
             while self._is_stuck(batch) and self._sessions.drop_oldest():
                 batch = self._admit_waiting()
-        return batch
+        return self._add_guesses(batch)
 
     def find(self, request_id: str) -> Sequence | None:
         everyone = [*self.running, *self.waiting]
@@ -139,17 +145,32 @@ class Scheduler:
         """Take as many of the sequence's unread tokens as the budget allows."""
         count = self._affordable(sequence)
         self._budget -= count
-        guesses = self._guess(sequence) if count == sequence.num_uncomputed == 1 else []
-        self._budget -= len(guesses)
-        return ScheduledChunk(sequence, sequence.num_computed, count, guesses)
+        return ScheduledChunk(sequence, sequence.num_computed, count)
 
-    def _guess(self, sequence: Sequence) -> list[int]:
-        """Guess ahead if there is budget and memory left. Never push anyone out for it."""
+    def _add_guesses(self, batch: list[ScheduledChunk]) -> list[ScheduledChunk]:
+        """Fill what is left of the step with guesses. Never push anyone out for it."""
+        num_rows = self._budget
+        if self._config.guess_in_free_rows:
+            num_rows = min(num_rows, count_free_rows(sum(chunk.count for chunk in batch)))
+        guesses = [self._guess(chunk, most=num_rows) for chunk in batch]
+        hit_rates = [chunk.sequence.guess_hit_rate for chunk in batch]
+        shares = share_rows(num_rows, hit_rates, wanted=[len(g) for g in guesses])
+        return [
+            replace(chunk, guesses=guesses[i][: shares[i]])
+            if self._grow_blocks(chunk.sequence, chunk.count + shares[i])
+            else chunk
+            for i, chunk in enumerate(batch)
+        ]
+
+    def _guess(self, chunk: ScheduledChunk, most: int) -> list[int]:
+        if not chunk.can_guess:
+            return []
+        sequence = chunk.sequence
         # The model always adds one token of its own after the accepted guesses.
         still_wanted = sequence.params.max_tokens - sequence.num_generated - 1
-        most = min(self._config.max_guesses, self._budget, still_wanted)
-        guesses = guess_from_history(sequence.tokens, most)
-        return guesses if self._grow_blocks(sequence, 1 + len(guesses)) else []
+        return guess_from_history(
+            sequence.tokens, max_guesses=min(self._config.max_guesses, most, still_wanted)
+        )
 
     def _affordable(self, sequence: Sequence) -> int:
         """How many of the sequence's unread tokens fit in this step."""

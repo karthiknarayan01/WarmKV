@@ -156,13 +156,15 @@ class Engine:
     def _collect(self, step: ModelStep) -> list[NewToken]:
         """Read the finished tokens and hand them out."""
         new_tokens = []
-        for sequence, index, tokens in step.results():
+        for sequence, index, tokens, num_guesses in step.results():
             if sequence.is_finished:
                 # We found out too late that it was done and ran it once more. Ignore that.
                 continue
             # Accepted guesses already have their keys and values in the cache.
-            sequence.num_computed += len(tokens) - 1
-            self.num_accepted_guesses += len(tokens) - 1
+            num_right = len(tokens) - 1
+            sequence.num_computed += num_right
+            sequence.record_guesses(num_guesses, num_right)
+            self.num_accepted_guesses += num_right
             new_tokens += self._append_tokens(sequence, index, tokens)
         return new_tokens
 

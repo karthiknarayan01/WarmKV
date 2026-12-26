@@ -15,6 +15,8 @@ class EngineConfig:
     overlap_steps: prepare the next step while the GPU is still busy with the current one.
     max_guesses: how many tokens to guess ahead per reply. 0 turns guessing off. Guessing
         needs the real tokens of the last step. So it also turns `overlap_steps` off.
+    guess_in_free_rows: only guess as much as fits in rows that the GPU computes anyway. The
+        replies share these rows. `max_guesses` is then the most that one reply can get.
     pause_approach: what to do with the KV cache of an agent that waits for a tool.
     compress_bits: how many bits the "compress" approach keeps per number. 4 or 8.
     ssd_folder: where the "ssd" approach saves files. The system's temp folder if not set.
@@ -30,6 +32,7 @@ class EngineConfig:
     prefix_caching: bool = True
     overlap_steps: bool = True
     max_guesses: int = 0
+    guess_in_free_rows: bool = False
     pause_approach: str = "adaptive"
     compress_bits: int = 4
     ssd_folder: str | None = None
