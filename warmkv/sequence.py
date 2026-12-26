@@ -24,6 +24,8 @@ class Sequence:
     block_hashes: list[bytes] = field(default_factory=list)
     # How many tokens already have their keys and values in the cache.
     num_computed: int = 0
+    num_right_guesses: int = 0
+    num_wrong_guesses: int = 0
     finish_reason: str | None = None
 
     def __post_init__(self):
@@ -50,6 +52,17 @@ class Sequence:
     def num_uncomputed(self) -> int:
         """Tokens the model still has to read. The whole prompt at first. Then 1 per step."""
         return len(self.tokens) - self.num_computed
+
+    @property
+    def guess_hit_rate(self) -> float:
+        """How often a guess for this reply is right. Starts at one half and learns from there."""
+        num_checked = self.num_right_guesses + self.num_wrong_guesses
+        return (self.num_right_guesses + 1) / (num_checked + 2)
+
+    def record_guesses(self, num_made: int, num_right: int) -> None:
+        self.num_right_guesses += num_right
+        # Guesses after the first wrong one were never really checked. So they don't count.
+        self.num_wrong_guesses += num_right < num_made
 
     @property
     def is_finished(self) -> bool:
