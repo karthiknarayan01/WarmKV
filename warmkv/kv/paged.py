@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import mlx.core as mx
 import numpy as np
 
+from warmkv.kv.snapshot import KVSnapshot
 from warmkv.model.attention import causal_attention
 from warmkv.model.config import ModelConfig
 
@@ -35,6 +36,24 @@ class PagedKVCache:
     def for_step(self, spans: list[Span]) -> "PagedAttention":
         """Prepare attention for one model pass over several sequences."""
         return PagedAttention(self, spans)
+
+    def copy_out(self, blocks: list[int], start: int, end: int) -> KVSnapshot:
+        """Copy tokens `start` to `end` of a sequence. The blocks can be reused right after."""
+        # Reading by slot number always copies. A slice would only be a view. The next
+        # write to the pool would then have to copy the whole pool to protect that view.
+        slots = mx.array(self.slots(blocks, start, end))
+        snapshot = KVSnapshot(
+            [keys[:, slots] for keys in self.keys], [values[:, slots] for values in self.values]
+        )
+        mx.eval(snapshot.keys, snapshot.values)
+        return snapshot
+
+    def copy_in(self, snapshot: KVSnapshot, blocks: list[int], start: int) -> None:
+        """Write a snapshot back so that its first token becomes token `start`."""
+        slots = mx.array(self.slots(blocks, start, start + snapshot.num_tokens))
+        for layer in range(len(self.keys)):
+            self.keys[layer][:, slots] = snapshot.keys[layer]
+            self.values[layer][:, slots] = snapshot.values[layer]
 
     def slots(self, blocks: list[int], start: int, end: int) -> np.ndarray:
         """Where tokens `start` to `end` of a sequence live in the pool."""
