@@ -23,7 +23,7 @@ class PrefixCachingAllocator(BlockAllocator):
 
     @property
     def num_available(self) -> int:
-        return len(self._free) + len(self._idle)
+        return self._num_free + len(self._idle)
 
     def find_prefix(self, hashes: list[bytes]) -> list[int]:
         """Return the blocks that match. Stops at the first miss. The caller now owns them."""
@@ -47,12 +47,12 @@ class PrefixCachingAllocator(BlockAllocator):
         for block in blocks:
             self._idle.pop(block, None)
 
-    def _take(self) -> int:
-        if self._free:
-            return super()._take()
-        block, _ = self._idle.popitem(last=False)
-        del self._block_with[self._hash_of.pop(block)]
-        return block
+    def _free_up(self, count: int) -> None:
+        """Forget the oldest idle blocks until `count` blocks are free."""
+        while self._num_free < count:
+            block, _ = self._idle.popitem(last=False)
+            del self._block_with[self._hash_of.pop(block)]
+            super()._recycle(block)
 
     def _recycle(self, block: int) -> None:
         if block in self._hash_of:

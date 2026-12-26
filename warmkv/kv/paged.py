@@ -2,7 +2,7 @@
 
 A block holds `block_size` tokens. A sequence keeps a list of its block numbers. Token
 number 20 with 16 tokens per block lives in slot 4 of the sequence's second block.
-The blocks of one sequence can be anywhere in the pool.
+The blocks of one sequence can be anywhere in the pool. Side by side is faster to read.
 """
 
 from dataclasses import dataclass
@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import mlx.core as mx
 import numpy as np
 
+from warmkv.kv.allocator import are_side_by_side, blocks_needed
 from warmkv.model.attention import causal_attention
 from warmkv.model.config import ModelConfig
 
@@ -36,6 +37,18 @@ class PagedKVCache:
         """Prepare attention for one model pass over several sequences."""
         return PagedAttention(self, spans)
 
+    def read_slots(self, blocks: list[int], num_tokens: int) -> slice | mx.array:
+        """Describe how to read the first `num_tokens` tokens of a sequence.
+
+        A slice reads straight from the pool. That works if the blocks sit side by side. An
+        array of slot numbers works for any blocks but MLX has to copy the data together.
+        """
+        used = blocks[: blocks_needed(num_tokens, self.block_size)]
+        if are_side_by_side(used):
+            first_slot = used[0] * self.block_size
+            return slice(first_slot, first_slot + num_tokens)
+        return mx.array(self.slots(blocks, 0, num_tokens))
+
     def slots(self, blocks: list[int], start: int, end: int) -> np.ndarray:
         """Where tokens `start` to `end` of a sequence live in the pool."""
         tokens = np.arange(start, end)
@@ -54,7 +67,7 @@ class PagedAttention:
         self._write_slots = mx.array(
             np.concatenate([cache.slots(s.blocks, s.start, s.start + s.count) for s in spans])
         )
-        self._read_slots = [mx.array(cache.slots(s.blocks, 0, s.start + s.count)) for s in spans]
+        self._read_slots = [cache.read_slots(s.blocks, s.start + s.count) for s in spans]
 
     def attend(self, layer: int, q: mx.array, k: mx.array, v: mx.array) -> mx.array:
         """Save the new keys and values. Then run attention one sequence at a time.

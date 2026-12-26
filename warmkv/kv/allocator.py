@@ -1,28 +1,39 @@
 """Hands out blocks of KV cache memory and takes them back."""
 
+import numpy as np
+
 
 class BlockAllocator:
     """Tracks which blocks are free. It never touches the KV data itself.
 
     A block can have several owners. This happens when requests share the same prefix. The
     block becomes free when the last owner releases it.
+
+    The allocator tries to give each sequence blocks that sit side by side. The model can
+    read those in place. Scattered blocks have to be copied together first.
     """
 
     def __init__(self, num_blocks: int):
         self.num_blocks = num_blocks
-        # Taking from the end is cheap. Reversed so block 0 goes out first.
-        self._free = list(reversed(range(num_blocks)))
+        self._is_free = np.ones(num_blocks, dtype=bool)
+        self._num_free = num_blocks
         self._num_owners = [0] * num_blocks
 
     @property
     def num_available(self) -> int:
-        return len(self._free)
+        return self._num_free
 
-    def allocate(self, count: int) -> list[int] | None:
-        """Return `count` blocks. Returns None and takes nothing if there are too few."""
+    def allocate(self, count: int, after: int | None = None) -> list[int] | None:
+        """Return `count` blocks. Returns None and takes nothing if there are too few.
+
+        Pass the last block of a sequence as `after` to continue right behind it.
+        """
         if count > self.num_available:
             return None
-        blocks = [self._take() for _ in range(count)]
+        self._free_up(count)
+        blocks = self._take_following(after, count) if after is not None else []
+        while len(blocks) < count:
+            blocks += self._take_from_largest_gap(count - len(blocks))
         self.share(blocks)
         return blocks
 
@@ -44,13 +55,44 @@ class BlockAllocator:
             if self._num_owners[block] == 0:
                 self._recycle(block)
 
-    def _take(self) -> int:
-        return self._free.pop()
+    def _free_up(self, count: int) -> None:
+        """Make sure at least `count` blocks are really free. Always true here."""
+
+    def _take_following(self, block: int, count: int) -> list[int]:
+        """Take free blocks directly behind `block`. Stops at the first one in use."""
+        end = block + 1
+        while end < self.num_blocks and end - block <= count and self._is_free[end]:
+            end += 1
+        return self._take(block + 1, end - block - 1)
+
+    def _take_from_largest_gap(self, count: int) -> list[int]:
+        """Take blocks from the middle of the largest gap.
+
+        The middle leaves room on both sides. The sequence before the gap can keep growing
+        and so can the new one.
+        """
+        edges = np.flatnonzero(np.diff(self._is_free, prepend=False, append=False))
+        starts, ends = edges[::2], edges[1::2]
+        largest = int(np.argmax(ends - starts))
+        start, size = int(starts[largest]), int(ends[largest] - starts[largest])
+        if size <= count:
+            return self._take(start, size)
+        return self._take(start + (size - count) // 2, count)
+
+    def _take(self, start: int, count: int) -> list[int]:
+        self._is_free[start : start + count] = False
+        self._num_free -= count
+        return list(range(start, start + count))
 
     def _recycle(self, block: int) -> None:
-        self._free.append(block)
+        self._is_free[block] = True
+        self._num_free += 1
 
 
 def blocks_needed(num_tokens: int, block_size: int) -> int:
     """How many blocks hold `num_tokens` tokens. The last one may be partly empty."""
     return (num_tokens + block_size - 1) // block_size
+
+
+def are_side_by_side(blocks: list[int]) -> bool:
+    return blocks == list(range(blocks[0], blocks[0] + len(blocks)))

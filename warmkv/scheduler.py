@@ -113,7 +113,8 @@ class Scheduler:
         """Make sure the next chunk has room. Returns False if memory is full."""
         end = sequence.num_computed + min(sequence.num_uncomputed, self._budget)
         needed = blocks_needed(end, self._config.block_size)
-        new_blocks = self._allocator.allocate(max(0, needed - len(sequence.blocks)))
+        last_block = sequence.blocks[-1] if sequence.blocks else None
+        new_blocks = self._allocator.allocate(max(0, needed - len(sequence.blocks)), last_block)
         if new_blocks is None:
             return False
         sequence.blocks += new_blocks

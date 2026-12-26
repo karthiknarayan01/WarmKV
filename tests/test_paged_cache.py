@@ -18,6 +18,12 @@ def test_scattered_blocks_give_the_same_result(model, cache):
     assert mx.allclose(hidden, _reference(model, LONG), atol=1e-5).item()
 
 
+def test_side_by_side_blocks_are_read_in_place(model, cache):
+    assert cache.read_slots([2, 3, 4], num_tokens=9) == slice(8, 17)
+    hidden = _run(model, cache, [(LONG, Span(blocks=[2, 3, 4], start=0, count=9))])
+    assert mx.allclose(hidden, _reference(model, LONG), atol=1e-5).item()
+
+
 def test_sequences_in_one_batch_do_not_see_each_other(model, cache):
     batch = [(LONG, Span([6, 1, 4], 0, 9)), (SHORT, Span([2], 0, 3))]
     hidden = _run(model, cache, batch)

@@ -1,6 +1,6 @@
 import pytest
 
-from warmkv.kv.allocator import BlockAllocator, blocks_needed
+from warmkv.kv.allocator import BlockAllocator, are_side_by_side, blocks_needed
 
 
 def test_gives_out_different_blocks():
@@ -34,3 +34,27 @@ def test_releasing_twice_is_an_error():
 @pytest.mark.parametrize("tokens, blocks", [(0, 0), (1, 1), (16, 1), (17, 2)])
 def test_blocks_needed(tokens, blocks):
     assert blocks_needed(tokens, block_size=16) == blocks
+
+
+def test_a_sequence_continues_right_behind_its_last_block():
+    allocator = BlockAllocator(16)
+    blocks = allocator.allocate(3)
+    blocks += allocator.allocate(2, after=blocks[-1])
+    assert are_side_by_side(blocks)
+
+
+def test_two_growing_sequences_stay_out_of_each_others_way():
+    allocator = BlockAllocator(64)
+    first, second = allocator.allocate(2), allocator.allocate(2)
+    for _ in range(10):
+        first += allocator.allocate(1, after=first[-1])
+        second += allocator.allocate(1, after=second[-1])
+    assert are_side_by_side(first)
+    assert are_side_by_side(second)
+
+
+def test_small_gaps_are_used_when_nothing_else_is_left():
+    allocator = BlockAllocator(6)
+    everything = allocator.allocate(6)
+    allocator.release([everything[0], everything[2], everything[5]])
+    assert sorted(allocator.allocate(3)) == [0, 2, 5]
