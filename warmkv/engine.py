@@ -9,6 +9,8 @@ from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.prefix_cache import PrefixCachingAllocator
 from warmkv.model import Llama
 from warmkv.model_runner import ModelRunner, ModelStep
+from warmkv.pause.factory import create_approach
+from warmkv.pause.paused_sessions import PausedSessions
 from warmkv.sampling import SamplingParams
 from warmkv.scheduler import Scheduler
 from warmkv.sequence import PENDING, Sequence
@@ -28,9 +30,11 @@ class Engine:
         self.config = config or EngineConfig()
         self._stop_tokens = set(model.config.eos_token_ids)
         self._allocator = _create_allocator(self.config)
-        self._scheduler = Scheduler(self.config, self._allocator)
         dtype = model.norm.weight.dtype
         cache = PagedKVCache(model.config, self.config.num_blocks, self.config.block_size, dtype)
+        approach = create_approach(self.config, cache, self._allocator)
+        self._sessions = PausedSessions(approach, cache, self._allocator)
+        self._scheduler = Scheduler(self.config, self._allocator, self._sessions)
         self._runner = ModelRunner(model, cache)
         self._in_flight: ModelStep | None = None
         self.num_accepted_guesses = 0
@@ -55,13 +59,22 @@ class Engine:
         return [outputs[request_id] for request_id in ids]
 
     def add_request(
-        self, prompt: list[int], params: SamplingParams, request_id: str | None = None
+        self,
+        prompt: list[int],
+        params: SamplingParams,
+        request_id: str | None = None,
+        session_id: str | None = None,
+        tool_name: str | None = None,
     ) -> str:
-        """Queue a request. It joins the batch as soon as there is room."""
+        """Queue a request. It joins the batch as soon as there is room.
+
+        Pass a `session_id` for agents. The engine then expects the agent to come back with
+        a longer prompt and looks after its KV cache until then.
+        """
         if not prompt:
             raise ValueError("The prompt is empty")
         request_id = request_id or f"request-{next(self._ids)}"
-        self._scheduler.add(Sequence(request_id, list(prompt), params))
+        self._scheduler.add(Sequence(request_id, list(prompt), params, session_id, tool_name))
         return request_id
 
     def abort(self, request_id: str) -> None:
@@ -143,6 +156,8 @@ class Engine:
         del sequence.tokens[num_tokens:]
         sequence.num_computed = min(sequence.num_computed, num_tokens)
         self._remember_full_blocks(sequence)
+        if sequence.session_id:
+            self._sessions.pause(sequence)
         self._scheduler.finish(sequence)
 
     def _finish_reason(self, sequence: Sequence, index: int) -> str | None:

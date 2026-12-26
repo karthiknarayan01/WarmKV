@@ -1,0 +1,20 @@
+"""Creates the approach that the user picked."""
+
+from warmkv.config import EngineConfig
+from warmkv.kv.allocator import BlockAllocator
+from warmkv.kv.paged import PagedKVCache
+from warmkv.pause.approach import PauseApproach
+from warmkv.pause.keep import KeepInMemory
+
+APPROACHES: dict[str, type[PauseApproach]] = {
+    "keep": KeepInMemory,
+}
+
+
+def create_approach(
+    config: EngineConfig, cache: PagedKVCache, allocator: BlockAllocator
+) -> PauseApproach:
+    if config.pause_approach not in APPROACHES:
+        known = ", ".join(APPROACHES)
+        raise ValueError(f"Unknown pause approach {config.pause_approach!r}. Pick from: {known}")
+    return APPROACHES[config.pause_approach](config, cache, allocator)

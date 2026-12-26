@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
+from warmkv.pause.paused_sessions import PausedSessions
 from warmkv.sequence import Sequence
 from warmkv.speculation import guess_from_history
 
@@ -26,14 +27,15 @@ class ScheduledChunk:
 
 
 class Scheduler:
-    def __init__(self, config: EngineConfig, allocator: BlockAllocator):
+    def __init__(self, config: EngineConfig, allocator: BlockAllocator, sessions: PausedSessions):
         self._config = config
         self._allocator = allocator
+        self._sessions = sessions
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.num_preemptions = 0
         self.num_reused_tokens = 0
-        # These two only matter while a batch is being built.
+        # These only matter while a batch is being built.
         self._budget = 0
         self._just_preempted = False
 
@@ -54,6 +56,8 @@ class Scheduler:
         if not self._just_preempted:
             # After a preemption memory is tight. A new request would push someone else out.
             batch += self._admit_waiting()
+            while self._is_stuck(batch) and self._sessions.drop_oldest():
+                batch = self._admit_waiting()
         return batch
 
     def find(self, request_id: str) -> Sequence | None:
@@ -88,14 +92,25 @@ class Scheduler:
         batch = []
         while self.waiting and self._budget and len(self.running) < self._config.max_running:
             sequence = self.waiting[0]
-            self._reuse_prefix(sequence)
-            if not self._grow_blocks(sequence, self._affordable(sequence)):
+            if not self._prepare_to_start(sequence):
                 self._release_blocks(sequence)
                 break
             self.num_reused_tokens += sequence.num_computed
             self.running.append(self.waiting.popleft())
             batch.append(self._next_chunk(sequence))
         return batch
+
+    def _prepare_to_start(self, sequence: Sequence) -> bool:
+        """Reuse everything we already have for this request and get room for its first chunk."""
+        self._reuse_prefix(sequence)
+        if sequence.session_id:
+            if not self._sessions.resume(sequence, first_chunk=self._affordable(sequence)):
+                return False
+        return self._grow_blocks(sequence, self._affordable(sequence))
+
+    def _is_stuck(self, batch: list[ScheduledChunk]) -> bool:
+        """True if paused agents hold so much memory that nobody can run."""
+        return bool(self.waiting) and not (batch or self.running)
 
     def _reuse_prefix(self, sequence: Sequence) -> None:
         """Skip the tokens whose keys and values are already in the cache."""
@@ -131,7 +146,12 @@ class Scheduler:
         """Make sure the next `count` tokens have room. Returns False if memory is full."""
         needed = blocks_needed(sequence.num_computed + count, self._config.block_size)
         last_block = sequence.blocks[-1] if sequence.blocks else None
-        new_blocks = self._allocator.allocate(max(0, needed - len(sequence.blocks)), last_block)
+        num_missing = max(0, needed - len(sequence.blocks))
+        new_blocks = self._allocator.allocate(num_missing, last_block)
+        if new_blocks is None:
+            # Take memory from agents that wait before taking it from anyone who runs.
+            self._sessions.make_room(num_missing)
+            new_blocks = self._allocator.allocate(num_missing, last_block)
         if new_blocks is None:
             return False
         sequence.blocks += new_blocks
