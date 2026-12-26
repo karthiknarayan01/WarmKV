@@ -11,6 +11,7 @@ import mlx.core as mx
 import mlx.nn as nn
 
 from warmkv.model.config import ModelConfig
+from warmkv.model.moe import MixtureOfExperts
 from warmkv.model.rope import RotaryEmbedding
 
 
@@ -49,7 +50,7 @@ class TransformerBlock(nn.Module):
         self.input_layernorm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
         self.self_attn = Attention(config, layer)
         self.post_attention_layernorm = nn.RMSNorm(config.hidden_size, eps=config.norm_eps)
-        self.mlp = MLP(config)
+        self.mlp = MixtureOfExperts(config) if config.num_experts else MLP(config)
 
     def __call__(self, x: mx.array, positions: mx.array, attend: Attend) -> mx.array:
         x = x + self.self_attn(self.input_layernorm(x), positions, attend)

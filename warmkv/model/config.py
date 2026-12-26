@@ -17,6 +17,9 @@ class ModelConfig:
     rope_scaling: dict | None = None
     tie_word_embeddings: bool = False
     eos_token_ids: list[int] = field(default_factory=list)
+    # Only used by mixture of experts models. 0 experts means a normal MLP.
+    num_experts: int = 0
+    num_experts_per_token: int = 0
 
     @classmethod
     def from_hf(cls, hf: dict) -> "ModelConfig":
@@ -36,6 +39,8 @@ class ModelConfig:
             rope_scaling=rope_scaling,
             tie_word_embeddings=hf.get("tie_word_embeddings", False),
             eos_token_ids=_as_list(hf.get("eos_token_id")),
+            num_experts=hf.get("num_local_experts") or 0,
+            num_experts_per_token=hf.get("num_experts_per_tok") or 0,
         )
 
 
