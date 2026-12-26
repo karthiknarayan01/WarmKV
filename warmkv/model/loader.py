@@ -8,23 +8,34 @@ from huggingface_hub import snapshot_download
 
 from warmkv.model.config import ModelConfig
 from warmkv.model.llama import Llama
+from warmkv.model.quantization import prepare_for_quantized_checkpoint, quantize_weights
 
 NEEDED_FILES = ["*.json", "*.safetensors", "*.jinja"]
 
 
-def load_model(name_or_path: str, dtype: mx.Dtype = mx.float16) -> Llama:
+def load_model(
+    name_or_path: str, dtype: mx.Dtype = mx.float16, quantize_bits: int | None = None
+) -> Llama:
     """Load a model ready for inference.
 
     `dtype` defaults to float16 because M1 and M2 chips have no hardware support for
     bfloat16, which is what most Llama checkpoints are saved in.
+
+    `quantize_bits` shrinks a full size checkpoint to 4 or 8 bits after loading. Leave it
+    out for checkpoints that are already quantized.
     """
     folder = find_checkpoint(name_or_path)
-    config = ModelConfig.from_hf(json.loads((folder / "config.json").read_text()))
+    hf_config = json.loads((folder / "config.json").read_text())
+    config = ModelConfig.from_hf(hf_config)
     model = Llama(config)
 
     weights = _read_weights(folder, config)
+    if settings := hf_config.get("quantization"):
+        prepare_for_quantized_checkpoint(model, settings, dict(weights))
     model.load_weights(weights)
     model.set_dtype(dtype)
+    if quantize_bits:
+        quantize_weights(model, quantize_bits)
     mx.eval(model.parameters())
     return model
 
