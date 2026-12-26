@@ -34,3 +34,5 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# Lets tests import the benchmarks folder. It is not part of the installed package.
+pythonpath = ["."]
