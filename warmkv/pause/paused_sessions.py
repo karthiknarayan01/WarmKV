@@ -6,6 +6,7 @@ import time
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
 from warmkv.kv.paged import PagedKVCache
 from warmkv.pause.approach import PauseApproach
+from warmkv.pause.costs import PauseCosts
 from warmkv.pause.session import PausedSession
 from warmkv.sequence import Sequence
 
@@ -17,8 +18,15 @@ class ResumeResult(enum.Enum):
 
 
 class PausedSessions:
-    def __init__(self, approach: PauseApproach, cache: PagedKVCache, allocator: BlockAllocator):
+    def __init__(
+        self,
+        approach: PauseApproach,
+        cache: PagedKVCache,
+        allocator: BlockAllocator,
+        costs: PauseCosts,
+    ):
         self._approach = approach
+        self._costs = costs
         self._cache = cache
         self._allocator = allocator
         self._sessions: dict[str, PausedSession] = {}
@@ -41,6 +49,13 @@ class PausedSessions:
         sequence.blocks = []
         self._sessions[session.session_id] = session
         self._approach.on_pause(session)
+
+    def note_return(self, session_id: str) -> None:
+        """Called when the agent's next request arrives. Its tool is done now."""
+        session = self._sessions.get(session_id)
+        if session and not session.is_back:
+            session.is_back = True
+            self._costs.record_tool(session.tool_name, time.monotonic() - session.paused_at)
 
     def resume(self, sequence: Sequence, first_chunk: int) -> ResumeResult:
         """Give the agent's keys and values to its next request.

@@ -32,6 +32,7 @@ class PausedSession:
     blocks: the pool blocks that hold them. These start at the first token.
     stash: holds the tokens that are no longer in `blocks`.
     first_stashed_token: where the stash begins.
+    is_back: true once the agent's next request is here. It may still have to wait.
     """
 
     session_id: str
@@ -41,3 +42,4 @@ class PausedSession:
     tool_name: str | None = None
     stash: KVStash | None = None
     first_stashed_token: int = 0
+    is_back: bool = False

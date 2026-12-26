@@ -1,5 +1,7 @@
 """Runs batches through the model."""
 
+import time
+
 import mlx.core as mx
 
 from warmkv.kv.paged import PagedKVCache, Span
@@ -34,22 +36,32 @@ class ModelRunner:
         hidden = self._model(_input_tokens(batch, previous), mx.array(positions), attend)
         if not finishing:
             # Only pieces of long prompts. Nothing to pick yet but the cache must fill up.
-            return ModelStep([], hidden, self._cache)
+            return ModelStep(len(positions), [], hidden, self._cache)
         # Scoring the vocabulary is expensive. Only the rows that predict something need it.
         logits = self._model.logits(hidden[mx.array(scored_rows)])
         if any(chunk.guesses for chunk in finishing):
-            return ModelStep(finishing, _check_all_guesses(logits, finishing, params), self._cache)
-        return ModelStep(finishing, sample(logits, params), self._cache)
+            output = _check_all_guesses(logits, finishing, params)
+        else:
+            output = sample(logits, params)
+        return ModelStep(len(positions), finishing, output, self._cache)
 
 
 class ModelStep:
     """One model pass and the tokens it will produce."""
 
-    def __init__(self, finishing: list[ScheduledChunk], output: mx.array, cache: PagedKVCache):
+    def __init__(
+        self,
+        num_tokens: int,
+        finishing: list[ScheduledChunk],
+        output: mx.array,
+        cache: PagedKVCache,
+    ):
+        self.num_tokens = num_tokens
         self.sequences = [chunk.sequence for chunk in finishing]
         self.output = output
         self._num_guesses = [len(chunk.guesses) for chunk in finishing]
         self._cache = cache
+        self._started = 0.0
         # Where each new token goes in its sequence.
         self._indexes = [len(sequence.tokens) for sequence in self.sequences]
 
@@ -59,10 +71,13 @@ class ModelStep:
         The step before must be done by now. MLX cannot write into an array while a running
         step still reads from it. It would copy the entire KV pool instead.
         """
+        self._started = time.perf_counter()
         mx.async_eval(self.output, *self._cache.keys, *self._cache.values)
 
-    def wait(self) -> None:
+    def wait(self) -> float:
+        """Wait until the step is done. Returns how many seconds it took."""
         mx.synchronize()
+        return time.perf_counter() - self._started
 
     def results(self) -> list[tuple[Sequence, int, list[int]]]:
         """Return (sequence, index, new tokens) for each sequence. Waits if needed.
