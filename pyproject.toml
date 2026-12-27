@@ -9,8 +9,8 @@ description = "An LLM inference engine for Apple Silicon"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "mlx>=0.30; sys_platform == 'darwin'",
-    "mlx[cpu]>=0.30; sys_platform == 'linux'",
+    "mlx>=0.33; sys_platform == 'darwin'",
+    "mlx[cpu]>=0.33; sys_platform == 'linux'",
     "numpy",
     "huggingface_hub",
     "transformers",
@@ -26,6 +26,9 @@ parity = ["torch"]
 
 [tool.setuptools.packages.find]
 include = ["warmkv*"]
+
+[tool.setuptools.package-data]
+warmkv = ["kv/*.metal"]
 
 [tool.ruff]
 line-length = 100

@@ -6,11 +6,13 @@ The blocks of one sequence can be anywhere in the pool. Side by side is faster t
 """
 
 from dataclasses import dataclass
+from itertools import groupby
 
 import mlx.core as mx
 import numpy as np
 
 from warmkv.kv.allocator import are_side_by_side, blocks_needed
+from warmkv.kv.shared_attention import MOST_ROWS, SharedAttention, is_available
 from warmkv.kv.snapshot import KVSnapshot
 from warmkv.model.attention import causal_attention
 from warmkv.model.config import ModelConfig
@@ -89,27 +91,47 @@ class PagedAttention:
 
     def __init__(self, cache: PagedKVCache, spans: list[Span]):
         self._cache = cache
-        self._spans = spans
         # Work out all the locations once. Every layer uses the same ones.
         self._write_slots = mx.array(
             np.concatenate([cache.slots(s.blocks, s.start, s.start + s.count) for s in spans])
         )
-        self._read_slots = [cache.read_slots(s.blocks, s.start + s.count) for s in spans]
+        self._parts = _split_into_parts(cache, spans)
 
     def attend(self, layer: int, q: mx.array, k: mx.array, v: mx.array) -> mx.array:
-        """Save the new keys and values. Then run attention one sequence at a time.
-
-        There is no padding. A short sequence never pays for a long one in the same batch.
-        """
+        """Save the new keys and values. Then run attention for all sequences."""
         keys, values = self._cache.keys, self._cache.values
         keys[layer][:, self._write_slots] = k.transpose(1, 0, 2)
         values[layer][:, self._write_slots] = v.transpose(1, 0, 2)
 
         outputs, row = [], 0
-        for span, slots in zip(self._spans, self._read_slots, strict=True):
-            queries = q[row : row + span.count]
-            row += span.count
-            outputs.append(
-                causal_attention(queries, keys[layer][:, slots], values[layer][:, slots])
-            )
+        for part in self._parts:
+            queries = q[row : row + part.num_rows]
+            row += part.num_rows
+            outputs.append(part(queries, keys[layer], values[layer]))
         return mx.concatenate(outputs) if len(outputs) > 1 else outputs[0]
+
+
+class SingleAttention:
+    """Runs one sequence with the attention that comes with MLX. Best for long prompts."""
+
+    def __init__(self, cache: PagedKVCache, span: Span):
+        self.num_rows = span.count
+        self._slots = cache.read_slots(span.blocks, span.start + span.count)
+
+    def __call__(self, q: mx.array, keys: mx.array, values: mx.array) -> mx.array:
+        return causal_attention(q, keys[:, self._slots], values[:, self._slots])
+
+
+def _split_into_parts(
+    cache: PagedKVCache, spans: list[Span]
+) -> list[SharedAttention | SingleAttention]:
+    """Put sequences with few new tokens into one GPU job. The others run on their own."""
+    if not is_available():
+        return [SingleAttention(cache, span) for span in spans]
+    parts = []
+    for has_few_rows, group in groupby(spans, key=lambda span: span.count <= MOST_ROWS):
+        if has_few_rows:
+            parts.append(SharedAttention(list(group), cache.block_size))
+        else:
+            parts += [SingleAttention(cache, span) for span in group]
+    return parts
