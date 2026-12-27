@@ -4,10 +4,10 @@ from checkpoints import save_checkpoint
 from conftest import tiny_config
 from helpers import expected_outputs, random_prompts
 from mlx.utils import tree_flatten
+from no_cache import NoCache
 
 from warmkv.engine import Engine
 from warmkv.model import Llama
-from warmkv.model.attention import NoCache
 from warmkv.model.loader import load_model
 from warmkv.model.quantization import quantize_weights
 from warmkv.sampling import SamplingParams

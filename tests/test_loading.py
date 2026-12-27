@@ -2,9 +2,9 @@ import mlx.core as mx
 import pytest
 from checkpoints import save_checkpoint
 from conftest import tiny_config
+from no_cache import NoCache
 
 from warmkv.model import Llama
-from warmkv.model.attention import NoCache
 from warmkv.model.loader import load_model
 from warmkv.tokenizer import StreamingDecoder, Tokenizer
 

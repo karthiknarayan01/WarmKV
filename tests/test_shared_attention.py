@@ -5,7 +5,7 @@ from warmkv.kv import paged
 from warmkv.kv.paged import PagedKVCache, SingleAttention, Span
 from warmkv.kv.shared_attention import SharedAttention, is_available
 
-# Two replies and one reply with two guesses. No sequence has its blocks side by side.
+# Two replies and one reply with two guesses.
 SPANS = [Span([3, 0], start=5, count=1), Span([7, 2, 9], start=8, count=3), Span([5], 0, 1)]
 
 
@@ -45,7 +45,6 @@ def test_gives_the_same_result_as_mlx(dtype, num_tokens):
     class Cache:
         block_size = 16
         slots = PagedKVCache.slots
-        read_slots = PagedKVCache.read_slots
 
     first = SingleAttention(Cache(), spans[0])(q[:1], keys, values)
     second = SingleAttention(Cache(), spans[1])(q[1:], keys, values)

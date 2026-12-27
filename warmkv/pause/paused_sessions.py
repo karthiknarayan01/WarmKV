@@ -130,7 +130,7 @@ class PausedSessions:
         """Build the sequence's block list. Fills in the stashed part if there is one."""
         blocks, num_ready = self._blocks_in_pool(session, sequence, usable)
         num_missing = blocks_needed(num_tokens, self._cache.block_size) - len(blocks)
-        new_blocks = self._allocate(num_missing, blocks[-1] if blocks else None, session)
+        new_blocks = self._allocate(num_missing, session)
         if new_blocks is None:
             return False
 
@@ -152,9 +152,9 @@ class PausedSessions:
             return sequence.blocks, sequence.num_computed
         return session.blocks, session.first_stashed_token
 
-    def _allocate(self, count: int, after: int | None, session: PausedSession):
-        blocks = self._allocator.allocate(max(0, count), after)
+    def _allocate(self, count: int, session: PausedSession):
+        blocks = self._allocator.allocate(max(0, count))
         if blocks is None:
             self.make_room(count, keep=session)
-            blocks = self._allocator.allocate(count, after)
+            blocks = self._allocator.allocate(count)
         return blocks

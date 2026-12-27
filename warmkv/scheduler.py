@@ -6,13 +6,9 @@ from dataclasses import dataclass, field, replace
 from warmkv.config import EngineConfig
 from warmkv.guess_budget import share_guesses
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
-from warmkv.kv.block_mover import BlockMover
 from warmkv.pause.paused_sessions import PausedSessions, ResumeResult
 from warmkv.sequence import Sequence
 from warmkv.speculation import guess_from_history
-
-# Many requests allow far longer replies than they need. So we don't keep room for all of it.
-MOST_ROOM = 64
 
 
 @dataclass(frozen=True)
@@ -42,7 +38,6 @@ class Scheduler:
         config: EngineConfig,
         allocator: BlockAllocator,
         sessions: PausedSessions,
-        mover: BlockMover,
         step_times: list[float] | None = None,
     ):
         """`step_times[n]` is the time for a step with n rows. See `guess_budget`."""
@@ -50,7 +45,6 @@ class Scheduler:
         self._step_times = step_times
         self._allocator = allocator
         self._sessions = sessions
-        self._mover = mover
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.num_preemptions = 0
@@ -208,19 +202,15 @@ class Scheduler:
     def _grow_blocks(self, sequence: Sequence, count: int) -> bool:
         """Make sure the next `count` tokens have room. Returns False if memory is full."""
         needed = blocks_needed(sequence.num_computed + count, self._config.block_size)
-        last_block = sequence.blocks[-1] if sequence.blocks else None
         num_missing = max(0, needed - len(sequence.blocks))
-        room = min(MOST_ROOM, max(0, self._blocks_for_whole_life(sequence) - needed))
-        new_blocks = self._allocator.allocate(num_missing, last_block, room)
+        new_blocks = self._allocator.allocate(num_missing)
         if new_blocks is None:
             # Take memory from agents that wait before taking it from anyone who runs.
             self._sessions.make_room(num_missing)
-            new_blocks = self._allocator.allocate(num_missing, last_block, room)
+            new_blocks = self._allocator.allocate(num_missing)
         if new_blocks is None:
             return False
         sequence.blocks += new_blocks
-        if new_blocks:
-            self._mover.tidy(sequence, room)
         return True
 
     def _preempt(self, sequence: Sequence) -> None:

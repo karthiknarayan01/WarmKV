@@ -1,6 +1,6 @@
 import mlx.core as mx
+from no_cache import NoCache
 
-from warmkv.model.attention import NoCache
 from warmkv.sampling import SamplingParams
 from warmkv.simple_generator import generate_tokens
 

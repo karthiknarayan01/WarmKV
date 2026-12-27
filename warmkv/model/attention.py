@@ -19,10 +19,3 @@ def causal_attention(q: mx.array, k: mx.array, v: mx.array) -> mx.array:
         mask="causal" if num_new > 1 else None,
     )
     return out[0].transpose(1, 0, 2)
-
-
-class NoCache:
-    """Attention over one full sequence with nothing remembered between calls."""
-
-    def attend(self, layer: int, q: mx.array, k: mx.array, v: mx.array) -> mx.array:
-        return causal_attention(q, k.transpose(1, 0, 2), v.transpose(1, 0, 2))

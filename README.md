@@ -31,7 +31,7 @@ curl localhost:8000/v1/chat/completions -H 'content-type: application/json' \
 ## What's inside
 
 - **Batching:** continuous batching, chunked prefill, overlapping steps
-- **KV cache:** paged blocks, prefix caching, reads without copies
+- **KV cache:** paged blocks, prefix caching, attention for all requests in one GPU job
 - **Speed:** 4-bit and 8-bit weights, speculative decoding that fits the machine
 
 ## Guesses that fit the machine

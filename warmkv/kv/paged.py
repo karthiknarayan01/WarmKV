@@ -2,7 +2,7 @@
 
 A block holds `block_size` tokens. A sequence keeps a list of its block numbers. Token
 number 20 with 16 tokens per block lives in slot 4 of the sequence's second block.
-The blocks of one sequence can be anywhere in the pool. Side by side is faster to read.
+The blocks of one sequence can be anywhere in the pool.
 """
 
 from dataclasses import dataclass
@@ -11,7 +11,6 @@ from itertools import groupby
 import mlx.core as mx
 import numpy as np
 
-from warmkv.kv.allocator import are_side_by_side, blocks_needed
 from warmkv.kv.shared_attention import MOST_ROWS, SharedAttention, is_available
 from warmkv.kv.snapshot import KVSnapshot
 from warmkv.model.attention import causal_attention
@@ -66,18 +65,6 @@ class PagedKVCache:
             self.keys[layer][:, slots] = snapshot.keys[layer]
             self.values[layer][:, slots] = snapshot.values[layer]
 
-    def read_slots(self, blocks: list[int], num_tokens: int) -> slice | mx.array:
-        """Describe how to read the first `num_tokens` tokens of a sequence.
-
-        A slice reads straight from the pool. That works if the blocks sit side by side. An
-        array of slot numbers works for any blocks but MLX has to copy the data together.
-        """
-        used = blocks[: blocks_needed(num_tokens, self.block_size)]
-        if are_side_by_side(used):
-            first_slot = used[0] * self.block_size
-            return slice(first_slot, first_slot + num_tokens)
-        return mx.array(self.slots(blocks, 0, num_tokens))
-
     def slots(self, blocks: list[int], start: int, end: int) -> np.ndarray:
         """Where tokens `start` to `end` of a sequence live in the pool."""
         tokens = np.arange(start, end)
@@ -116,7 +103,7 @@ class SingleAttention:
 
     def __init__(self, cache: PagedKVCache, span: Span):
         self.num_rows = span.count
-        self._slots = cache.read_slots(span.blocks, span.start + span.count)
+        self._slots = mx.array(cache.slots(span.blocks, 0, span.start + span.count))
 
     def __call__(self, q: mx.array, keys: mx.array, values: mx.array) -> mx.array:
         return causal_attention(q, keys[:, self._slots], values[:, self._slots])

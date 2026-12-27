@@ -3,9 +3,9 @@
 import mlx.core as mx
 import numpy as np
 import pytest
+from no_cache import NoCache
 
 from warmkv.model import Llama, ModelConfig
-from warmkv.model.attention import NoCache
 
 torch = pytest.importorskip("torch")
 transformers = pytest.importorskip("transformers")
