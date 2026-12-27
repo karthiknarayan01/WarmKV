@@ -22,7 +22,7 @@ from benchmarks.agent_trace import TraceSettings
 from benchmarks.compare_servers import compare_servers
 from benchmarks.compression_quality import measure_compression
 from benchmarks.guessing import REPLY_COUNTS, measure_guessing
-from benchmarks.guessing_servers import compare_guessing
+from benchmarks.guessing_servers import REQUEST_COUNTS, compare_guessing
 from benchmarks.report import write_report
 from benchmarks.row_cost import measure_row_cost
 from benchmarks.servers import find_vllm
@@ -73,7 +73,7 @@ def main() -> None:
             args.model,
             args.kv_gb,
             folder / "guessing",
-            reply_counts=(3,) if args.quick else REPLY_COUNTS,
+            reply_counts=(4,) if args.quick else REQUEST_COUNTS,
             rounds=1 if args.quick else 3,
         ),
         "rows": lambda: measure_row_cost(load_model(args.model), rounds=2 if args.quick else 20),
