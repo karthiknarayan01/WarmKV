@@ -21,21 +21,22 @@ class BlockMover:
         self._allocator = allocator
         self.num_moves = 0
 
-    def tidy(self, sequence: Sequence) -> None:
-        """Move the sequence to one free stretch of blocks if it is scattered.
+    def tidy(self, sequence: Sequence, room: int = 0) -> None:
+        """Move the sequence to one stretch of blocks if it is scattered.
 
-        It stays where it is if there is no such stretch. We never throw out cached blocks for
-        this. Reading a prompt again takes far longer than copying.
+        `room` is how many more blocks it may need later. The stretch can hold prompts that
+        nobody uses right now. The oldest ones go first. The sequence stays where it is if
+        blocks in use leave no stretch that is long enough.
         """
         old_blocks = sequence.blocks
         if not old_blocks or are_side_by_side(old_blocks):
             return
-        new_blocks = self._allocator.allocate_side_by_side(len(old_blocks))
+        new_blocks = self._allocator.allocate_side_by_side(len(old_blocks), room)
         if new_blocks is None:
             return
         if sequence.num_computed:
             snapshot = self._cache.copy_out(old_blocks, 0, sequence.num_computed)
             self._cache.copy_in(snapshot, new_blocks, 0)
         sequence.blocks = new_blocks
-        self._allocator.release(old_blocks)
+        self._allocator.release_moved(old_blocks, new_blocks)
         self.num_moves += 1

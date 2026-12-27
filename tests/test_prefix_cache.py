@@ -81,3 +81,21 @@ def test_a_repeated_prompt_still_runs_at_least_one_token(model):
     params = SamplingParams(max_tokens=3)
     assert engine.generate([prompt], params) == engine.generate([prompt], params)
     assert engine._scheduler.num_reused_tokens == 12
+
+
+def test_a_new_stretch_replaces_the_oldest_prompt():
+    allocator = PrefixCachingAllocator(6)
+    old, new = TOKENS, [n + 50 for n in TOKENS]
+    allocator.release(_fill(allocator, old))
+    allocator.release(_fill(allocator, new))
+    allocator.allocate(3)
+    assert _find(allocator, old) == []
+    assert len(_find(allocator, new)) == 3
+
+
+def test_a_moved_prompt_can_still_be_found():
+    allocator = PrefixCachingAllocator(8)
+    blocks = _fill(allocator, TOKENS)
+    copies = allocator.allocate(3)
+    allocator.release_moved(blocks, copies)
+    assert _find(allocator, TOKENS) == copies

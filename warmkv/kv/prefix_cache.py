@@ -2,7 +2,6 @@
 
 import hashlib
 from array import array
-from collections import OrderedDict
 
 from warmkv.kv.allocator import BlockAllocator
 
@@ -10,20 +9,14 @@ from warmkv.kv.allocator import BlockAllocator
 class PrefixCachingAllocator(BlockAllocator):
     """An allocator that remembers what is inside each full block.
 
-    A block nobody owns anymore is not wiped. It stays idle in case a later request needs
-    the same tokens. Idle blocks are given away only when there are no free ones left. The
-    one that was unused for the longest time goes first.
+    A block nobody owns anymore is not wiped. It keeps its content in case a later request
+    needs the same tokens. It is forgotten when someone else gets the block.
     """
 
     def __init__(self, num_blocks: int):
         super().__init__(num_blocks)
         self._block_with: dict[bytes, int] = {}
         self._hash_of: dict[int, bytes] = {}
-        self._idle: OrderedDict[int, None] = OrderedDict()
-
-    @property
-    def num_available(self) -> int:
-        return self._num_free + len(self._idle)
 
     def find_prefix(self, hashes: list[bytes]) -> list[int]:
         """Return the blocks that match. Stops at the first miss. The caller now owns them."""
@@ -42,23 +35,22 @@ class PrefixCachingAllocator(BlockAllocator):
                 self._block_with[block_hash] = block
                 self._hash_of[block] = block_hash
 
-    def share(self, blocks: list[int]) -> None:
-        super().share(blocks)
-        for block in blocks:
-            self._idle.pop(block, None)
+    def release_moved(self, old_blocks: list[int], new_blocks: list[int]) -> None:
+        """Release the old blocks. If nobody else has them then remember the new ones instead."""
+        self.release(old_blocks)
+        for old, new in zip(old_blocks, new_blocks, strict=True):
+            if self._num_owners[old] == 0 and old in self._hash_of:
+                block_hash = self._hash_of.pop(old)
+                self._block_with[block_hash] = new
+                self._hash_of[new] = block_hash
+                self._last_used[old] = 0
 
-    def _free_up(self, count: int) -> None:
-        """Forget the oldest idle blocks until `count` blocks are free."""
-        while self._num_free < count:
-            block, _ = self._idle.popitem(last=False)
-            del self._block_with[self._hash_of.pop(block)]
-            super()._recycle(block)
+    def _is_worth_keeping(self, block: int) -> bool:
+        return block in self._hash_of
 
-    def _recycle(self, block: int) -> None:
+    def _forget(self, block: int) -> None:
         if block in self._hash_of:
-            self._idle[block] = None
-        else:
-            super()._recycle(block)
+            del self._block_with[self._hash_of.pop(block)]
 
 
 def hash_blocks(

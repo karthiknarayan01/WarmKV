@@ -43,18 +43,18 @@ def test_a_sequence_continues_right_behind_its_last_block():
     assert are_side_by_side(blocks)
 
 
-def test_two_growing_sequences_stay_out_of_each_others_way():
-    allocator = BlockAllocator(64)
-    first, second = allocator.allocate(2), allocator.allocate(2)
-    for _ in range(10):
-        first += allocator.allocate(1, after=first[-1])
-        second += allocator.allocate(1, after=second[-1])
-    assert are_side_by_side(first)
-    assert are_side_by_side(second)
-
-
 def test_small_gaps_are_used_when_nothing_else_is_left():
     allocator = BlockAllocator(6)
     everything = allocator.allocate(6)
     allocator.release([everything[0], everything[2], everything[5]])
     assert sorted(allocator.allocate(3)) == [0, 2, 5]
+
+
+def test_new_sequences_leave_room_for_others_to_grow():
+    allocator = BlockAllocator(40)
+    sequences = [allocator.allocate(2, room=8) for _ in range(4)]
+    for _ in range(8):
+        for blocks in sequences:
+            blocks += allocator.allocate(1, after=blocks[-1])
+    assert all(are_side_by_side(blocks) for blocks in sequences)
+    assert allocator.num_available == 0

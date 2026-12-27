@@ -24,8 +24,11 @@ def test_finds_blocks_side_by_side_or_nothing():
     assert allocator.allocate_side_by_side(3) == [1, 2, 3]
 
 
-def test_requests_with_the_same_start_read_in_place(model, monkeypatch):
-    engine = Engine(model, EngineConfig(num_blocks=500, block_size=4))
+@pytest.mark.parametrize("num_blocks", [120, 500])
+def test_requests_with_the_same_start_read_in_place(model, monkeypatch, num_blocks):
+    engine = Engine(model, EngineConfig(num_blocks=num_blocks, block_size=4))
+    # The small pool is now full of old prompts.
+    engine.generate(random_prompts(12, shortest=40, longest=50, seed=5), SamplingParams())
     prompts = _prompts_with_the_same_start(5)
     engine.generate(prompts[:1], SamplingParams(max_tokens=5))
 
