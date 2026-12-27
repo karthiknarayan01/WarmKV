@@ -53,6 +53,8 @@ class PagedKVCache:
             [keys[:, slots] for keys in self.keys], [values[:, slots] for values in self.values]
         )
         mx.eval(snapshot.keys, snapshot.values)
+        # The GPU must let go of the pool before anyone writes to it. See `ModelStep.start`.
+        mx.synchronize()
         return snapshot
 
     def copy_in(self, snapshot: KVSnapshot, blocks: list[int], start: int) -> None:

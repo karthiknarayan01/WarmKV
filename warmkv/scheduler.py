@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, replace
 from warmkv.config import EngineConfig
 from warmkv.guess_budget import share_guesses
 from warmkv.kv.allocator import BlockAllocator, blocks_needed
+from warmkv.kv.block_mover import BlockMover
 from warmkv.pause.paused_sessions import PausedSessions, ResumeResult
 from warmkv.sequence import Sequence
 from warmkv.speculation import guess_from_history
@@ -38,6 +39,7 @@ class Scheduler:
         config: EngineConfig,
         allocator: BlockAllocator,
         sessions: PausedSessions,
+        mover: BlockMover,
         step_times: list[float] | None = None,
     ):
         """`step_times[n]` is the time for a step with n rows. See `guess_budget`."""
@@ -45,6 +47,7 @@ class Scheduler:
         self._step_times = step_times
         self._allocator = allocator
         self._sessions = sessions
+        self._mover = mover
         self.waiting: deque[Sequence] = deque()
         self.running: list[Sequence] = []
         self.num_preemptions = 0
@@ -212,6 +215,8 @@ class Scheduler:
         if new_blocks is None:
             return False
         sequence.blocks += new_blocks
+        if new_blocks:
+            self._mover.tidy(sequence)
         return True
 
     def _preempt(self, sequence: Sequence) -> None:

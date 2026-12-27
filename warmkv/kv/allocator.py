@@ -37,6 +37,15 @@ class BlockAllocator:
         self.share(blocks)
         return blocks
 
+    def allocate_side_by_side(self, count: int) -> list[int] | None:
+        """Return `count` blocks that sit side by side. Returns None if no free gap is that big."""
+        _, size = self._largest_gap()
+        if size < count:
+            return None
+        blocks = self._take_from_largest_gap(count)
+        self.share(blocks)
+        return blocks
+
     def is_shared(self, block: int) -> bool:
         return self._num_owners[block] > 1
 
@@ -74,13 +83,19 @@ class BlockAllocator:
         The middle leaves room on both sides. The sequence before the gap can keep growing
         and so can the new one.
         """
-        edges = np.flatnonzero(np.diff(self._is_free, prepend=False, append=False))
-        starts, ends = edges[::2], edges[1::2]
-        largest = int(np.argmax(ends - starts))
-        start, size = int(starts[largest]), int(ends[largest] - starts[largest])
+        start, size = self._largest_gap()
         if size <= count:
             return self._take(start, size)
         return self._take(start + (size - count) // 2, count)
+
+    def _largest_gap(self) -> tuple[int, int]:
+        """Return the first block and the size of the longest run of free blocks."""
+        if self._num_free == 0:
+            return 0, 0
+        edges = np.flatnonzero(np.diff(self._is_free, prepend=False, append=False))
+        starts, ends = edges[::2], edges[1::2]
+        largest = int(np.argmax(ends - starts))
+        return int(starts[largest]), int(ends[largest] - starts[largest])
 
     def _take(self, start: int, count: int) -> list[int]:
         self._is_free[start : start + count] = False

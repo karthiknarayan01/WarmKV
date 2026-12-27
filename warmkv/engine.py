@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from warmkv.config import EngineConfig
 from warmkv.kv.allocator import BlockAllocator
+from warmkv.kv.block_mover import BlockMover
 from warmkv.kv.paged import PagedKVCache
 from warmkv.kv.prefix_cache import PrefixCachingAllocator
 from warmkv.model import Llama
@@ -46,8 +47,10 @@ class Engine:
         approach = create_approach(self.config, cache, self._allocator, self._costs)
         self._sessions = PausedSessions(approach, cache, self._allocator, self._costs)
         self._runner = ModelRunner(model, cache)
+        self._mover = BlockMover(cache, self._allocator)
+        step_times = _time_steps(self.config, self._runner)
         self._scheduler = Scheduler(
-            self.config, self._allocator, self._sessions, _time_steps(self.config, self._runner)
+            self.config, self._allocator, self._sessions, self._mover, step_times
         )
         self._find_tool = find_tool
         self._in_flight: ModelStep | None = None
@@ -125,6 +128,7 @@ class Engine:
         """Counters that show how well the KV cache is used."""
         return {
             "reused_tokens": self._scheduler.num_reused_tokens,
+            "moved_sequences": self._mover.num_moves,
             "preemptions": self._scheduler.num_preemptions,
             "accepted_guesses": self.num_accepted_guesses,
             "paused_sessions": len(self._sessions),
