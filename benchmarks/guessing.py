@@ -25,7 +25,11 @@ WAYS_TO_GUESS = {
 }
 
 # Every agent edits different code. Otherwise they would all be equally easy to guess.
-THINGS = ("user", "order", "invoice", "payment", "product", "review", "address", "coupon")
+THINGS = """
+    user order invoice payment product review address coupon ticket message photo video
+    playlist recipe calendar meeting contract employee salary vehicle flight hotel booking
+    passenger patient lesson student exam library sensor battery printer
+""".split()
 
 
 def measure_guessing(

@@ -14,4 +14,4 @@ def test_measures_every_way_to_guess(model):
 
 def test_every_agent_edits_different_code():
     questions = {str(ask_for_an_edit(thing)) for thing in THINGS}
-    assert len(questions) == len(THINGS)
+    assert len(questions) == len(THINGS) == 32

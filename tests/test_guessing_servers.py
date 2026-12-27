@@ -46,3 +46,17 @@ def test_a_server_that_fails_does_not_stop_the_others(tmp_path, monkeypatch):
     results = compare_guessing(model, 0.01, tmp_path, reply_counts=(1,), rounds=1)
     assert results["1 at once, WarmKV"]["middle"] > 0
     assert "| 1 at once, broken | failed |" in "\n".join(_guessing_table(results))
+
+
+def test_every_server_may_run_all_requests_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(guessing_servers, "find_vllm", lambda: "vllm")
+    seen = []
+    monkeypatch.setattr(guessing_servers, "running", lambda spec, _: seen.append(spec.command))
+    compare_guessing(_save_model(tmp_path / "model"), 0.01, tmp_path, rounds=1)
+    limits = {
+        command[command.index(flag) + 1]
+        for command in seen
+        for flag in ("--max-running", "--max-num-seqs")
+        if flag in command
+    }
+    assert len(seen) == 5 and limits == {"32"}

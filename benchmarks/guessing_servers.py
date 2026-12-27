@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from benchmarks.guessing import REPLY_COUNTS, THINGS, ask_for_an_edit, summarize_speeds
+from benchmarks.guessing import THINGS, ask_for_an_edit, summarize_speeds
 from benchmarks.servers import (
     MemoryPlan,
     ServerSpec,
@@ -23,13 +23,14 @@ from warmkv.model.loader import find_checkpoint
 from warmkv.tokenizer import Tokenizer
 
 MAX_REPLY_TOKENS = 300
+REQUEST_COUNTS = (1, 4, 8, 16, 32)
 
 
 def compare_guessing(
     model: str,
     kv_gigabytes: float,
     results_folder: Path,
-    reply_counts: tuple[int, ...] = REPLY_COUNTS,
+    reply_counts: tuple[int, ...] = REQUEST_COUNTS,
     rounds: int = 3,
 ) -> dict[str, dict]:
     """Measure reply tokens per second for every server and every number of replies.
@@ -37,7 +38,8 @@ def compare_guessing(
     One server that fails does not stop the others. Its entries then hold the error.
     """
     results_folder.mkdir(parents=True, exist_ok=True)
-    servers = _servers(model, MemoryPlan(kv_gigabytes, longest_request=2048))
+    plan = MemoryPlan(kv_gigabytes, longest_request=2048, max_running=max(REQUEST_COUNTS))
+    servers = _servers(model, plan)
     encode_chat = Tokenizer(model).encode_chat
     speeds = {(count, server.name): [] for count in reply_counts for server in servers}
     errors: dict[str, str] = {}
