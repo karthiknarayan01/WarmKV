@@ -20,18 +20,20 @@ def _flag(spec: ServerSpec, name: str) -> str:
     return spec.command[spec.command.index(name) + 1]
 
 
-def test_vllm_never_gets_more_memory_than_we_do(monkeypatch, tmp_path):
+def test_vllm_gets_the_same_cache_and_the_waiting_area_its_docs_advise(monkeypatch, tmp_path):
     monkeypatch.setattr(servers, "find_vllm", lambda: "vllm")
     ours = warmkv_server("adaptive", "model", CONFIG, PLAN)
     plain, with_ssd = vllm_servers("model", CONFIG, PLAN, tmp_path)
 
-    our_bytes = int(_flag(ours, "--num-blocks")) * 16 * 114688
-    pool_bytes = float(_flag(with_ssd, "--kv-offloading-size")) * 2**30
-    ssd_bytes = int(_flag(with_ssd, "--kv-cache-memory-bytes")) + pool_bytes
-    assert our_bytes == pytest.approx(3e9, rel=0.01)
+    assert int(_flag(ours, "--num-blocks")) * 16 * 114688 == pytest.approx(3e9, rel=0.01)
     assert int(_flag(plain, "--kv-cache-memory-bytes")) == 3e9
-    assert ssd_bytes == pytest.approx(3e9, rel=0.01)
-    assert json.loads(_flag(with_ssd, "--kv-transfer-config"))
+    assert int(_flag(with_ssd, "--kv-cache-memory-bytes")) == 3e9
+    pool_bytes = float(_flag(with_ssd, "--kv-offloading-size")) * 2**30
+    assert pool_bytes >= 2 * PLAN.longest_request * 114688
+
+    settings = json.loads(_flag(with_ssd, "--kv-transfer-config"))
+    (tier,) = settings["kv_connector_extra_config"]["secondary_tiers"]
+    assert tier["max_size_gib"] == int(_flag(ours, "--ssd-limit-gb"))
 
 
 def test_vllm_is_skipped_if_it_is_not_installed(monkeypatch, tmp_path):

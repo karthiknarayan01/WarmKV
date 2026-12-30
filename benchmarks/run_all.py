@@ -31,7 +31,7 @@ from warmkv.model.loader import load_model
 from warmkv.tokenizer import Tokenizer
 
 # Room for the files of the "ssd" approach plus some air.
-FREE_DISK_GIGABYTES = 6
+FREE_DISK_GIGABYTES = 10
 
 AGENTS = TraceSettings()
 QUICK_AGENTS = TraceSettings(num_agents=4, num_turns=2, first_prompt_tokens=(500, 1500))

@@ -1,4 +1,4 @@
-"""Start and stop the servers we compare. All of them get the same amount of KV memory."""
+"""Start and stop the servers we compare. All of them get the same KV cache size."""
 
 import contextlib
 import json
@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import httpx
@@ -30,6 +30,7 @@ class MemoryPlan:
     longest_request: int
     max_batch_tokens: int = 512
     max_running: int = 16
+    ssd_gigabytes: int = 30
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ def warmkv_server(
         "--max-batch-tokens": plan.max_batch_tokens,
         "--max-running": plan.max_running,
         "--pause-approach": approach,
+        "--ssd-limit-gb": plan.ssd_gigabytes,
     }
     command = [sys.executable, "-m", "warmkv.server", *_as_arguments(flags), *more_flags]
     return ServerSpec(f"WarmKV {approach}", command, understands_sessions=True)
@@ -65,11 +67,11 @@ def vllm_servers(
     if program is None:
         return []
 
-    # SSD offloading needs a waiting area in memory. vLLM wants it to hold at least one full
-    # request. We take it out of the same budget so that nobody gets extra memory.
-    pool_gigabytes = 1.1 * plan.longest_request * _kv_bytes_per_token(config) / 1e9
-    smaller_plan = replace(plan, kv_gigabytes=plan.kv_gigabytes - pool_gigabytes)
-    tiers = [{"type": "fs", "root_dir": str(ssd_folder), "max_size_gib": 4}]
+    # Everything on its way to or from the SSD passes through a waiting area in memory. The vLLM
+    # docs advise room for two of the longest requests. With less than that vLLM gets several
+    # times slower. So it comes on top of the KV memory.
+    pool_gigabytes = 2.2 * plan.longest_request * _kv_bytes_per_token(config) / 1e9
+    tiers = [{"type": "fs", "root_dir": str(ssd_folder), "max_size_gib": plan.ssd_gigabytes}]
     offload_flags = [
         "--kv-offloading-size",
         f"{pool_gigabytes * 1e9 / 2**30:.2f}",
@@ -78,7 +80,7 @@ def vllm_servers(
     ]
     return [
         vllm_server(program, "vLLM", model, plan),
-        vllm_server(program, "vLLM with SSD", model, smaller_plan, *offload_flags),
+        vllm_server(program, "vLLM with SSD", model, plan, *offload_flags),
     ]
 
 
